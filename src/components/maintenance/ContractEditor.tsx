@@ -110,8 +110,8 @@ export function ContractEditor({ initial, observations, revisions, aiEnabled, se
         logo,
       });
       pdf.save(`contrato-${(contract.proposalNumber || contract.clientName).replace(/[^a-z0-9-]/gi, "-")}-rev${String(contract.documentRevision).padStart(2, "0")}.pdf`);
-    } catch {
-      setError("Não foi possível gerar o PDF. Tente novamente.");
+    } catch (err) {
+      setError(`Não foi possível gerar o PDF (${err instanceof Error ? err.message : "erro desconhecido"}). Tente novamente ou use a impressão do navegador.`);
     } finally {
       setBusy("");
     }

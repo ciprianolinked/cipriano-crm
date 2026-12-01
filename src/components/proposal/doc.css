@@ -758,3 +758,26 @@
   flex-wrap: nowrap;
   align-items: baseline;
 }
+
+/* Ctrl+P prints only the document (no app chrome, no dark page background, footer in flow). */
+@media print {
+  @page { size: A4; margin: 0; }
+  html, body { background: #ffffff !important; margin: 0 !important; padding: 0 !important; }
+  body * { visibility: hidden !important; }
+  #proposal-document, #proposal-document *,
+  #service-order-document, #service-order-document *,
+  #delivery-term-document, #delivery-term-document * { visibility: visible !important; }
+  #proposal-document, #service-order-document, #delivery-term-document {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 210mm !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+  .cip-foot { position: static !important; }
+  .cip-body { padding-bottom: 12mm !important; }
+  .cip-sec { break-inside: avoid; }
+}

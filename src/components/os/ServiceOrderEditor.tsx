@@ -271,6 +271,29 @@ export function ServiceOrderEditor({
     }
   }
 
+  /** Mesmo PDF do download, aberto em outra aba para impressão — o layout é idêntico. */
+  async function printPdf() {
+    const win = window.open("", "_blank");
+    setPdfBusy(true);
+    setError("");
+    try {
+      const [{ jsPDF }, pdfKit] = await Promise.all([import("jspdf"), import("@/lib/pdf-documents")]);
+      const logo = await pdfKit.loadBrandLogo();
+      const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait", compress: true });
+      await pdfKit.loadDocumentFonts(pdf);
+      pdfKit.renderServiceOrderPdf(pdf, os, settings, logo);
+      const url = String(pdf.output("bloburl"));
+      if (win) win.location.href = url;
+      else window.location.href = url;
+    } catch (err) {
+      win?.close();
+      console.error("[pdf]", err);
+      setError(`Não foi possível preparar a impressão (${err instanceof Error ? err.message : "erro desconhecido"}). Tente novamente ou use Baixar PDF.`);
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
   async function downloadPdf() {
     setPdfBusy(true);
     setError("");
@@ -282,8 +305,8 @@ export function ServiceOrderEditor({
       pdfKit.renderServiceOrderPdf(pdf, os, settings, logo);
       pdf.save(`${os.number}-${os.clientName.replace(/\s+/g, "-")}.pdf`);
     } catch (err) {
-      console.error(err);
-      setError("Não foi possível gerar o PDF. Tente novamente ou use a impressão do navegador.");
+      console.error("[pdf]", err);
+      setError(`Não foi possível gerar o PDF (${err instanceof Error ? err.message : "erro desconhecido"}). Tente novamente ou use a impressão do navegador.`);
     } finally {
       setPdfBusy(false);
     }
@@ -320,7 +343,7 @@ export function ServiceOrderEditor({
             <button className="btn btn-primary" onClick={downloadPdf} disabled={pdfBusy}>
               {pdfBusy ? <LoaderCircle size={14} className="animate-spin" /> : <FileDown size={14} />} PDF
             </button>
-            <button className="btn" onClick={() => window.print()}>
+            <button className="btn" onClick={printPdf}>
               <Printer size={14} /> Imprimir
             </button>
             <button className="btn !border-alarm/40 !text-alarm" onClick={remove}>
