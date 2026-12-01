@@ -2,6 +2,7 @@ import "./doc.css";
 import { brl, fmtDate } from "@/lib/brand";
 import { LogoMark } from "@/components/ui/Logo";
 import { InlineArea, InlineNumber, InlineText } from "@/components/ui/Inline";
+import type { ProposalImage } from "@/components/proposal/ProposalImages";
 import { calcTotals, typeLabels } from "@/lib/proposal/catalog";
 import type {
   ProposalItem,
@@ -46,6 +47,7 @@ export type DocData = {
   warranty: string | null;
   artIncluded: boolean;
   briefing?: Record<string, unknown> | null;
+  images?: ProposalImage[];
 };
 
 /** Ações de edição direta. Quando informado, todo texto do documento vira editável. */
@@ -364,6 +366,25 @@ export function ProposalDocument({
 
   const setValue = edit ? (patch: Partial<ValueBlockConfig>) => edit.value(patch) : undefined;
 
+  const visibleImages = (proposal.images ?? []).filter((image) => image.includeInPdf);
+  const scopeImages = (scope: string) => visibleImages.filter((image) => image.linkToScopeSection && image.scope === scope);
+  const galleryImages = visibleImages.filter((image) => !image.linkToScopeSection);
+
+  const imageFigure = (image: ProposalImage, index: number) => (
+    <figure key={image.id} className="cip-figure" style={{ maxWidth: Math.min(100, (image.width / 794) * 100) + "%" }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={image.url}
+        alt={image.caption || image.fileName}
+        className="cip-figure-img"
+        style={{ transform: `rotate(${image.rotation}deg)`, opacity: image.opacity / 100 }}
+      />
+      <figcaption className="cip-figure-caption">
+        <b>Figura {String(index + 1).padStart(2, "0")}</b> · {image.caption || image.fileName}
+      </figcaption>
+    </figure>
+  );
+
   return (
     <article className="cip-doc" id="proposal-document">
       <header className="cip-head">
@@ -451,6 +472,10 @@ export function ProposalDocument({
               />
               <span className="cip-sec-line" />
             </div>
+
+            {scopeImages(section.title).length ? (
+              <div className="cip-figures">{scopeImages(section.title).map((image, i) => imageFigure(image, i))}</div>
+            ) : null}
 
             {section.kind === "table" && section.rows ? (
               <>
@@ -654,6 +679,18 @@ export function ProposalDocument({
             ) : null}
           </section>
         ))}
+
+        {galleryImages.length ? (
+          <section className="cip-sec cip-gallery">
+            <div className="cip-sec-head">
+              <span className="cip-sec-num">FIG.</span>
+              <span className="cip-sec-title">Anexos gráficos</span>
+              <span className="cip-sec-line" />
+            </div>
+            <p className="cip-p">Mapas de pontos, plantas e demais documentos gráficos que integram esta proposta.</p>
+            <div className="cip-figures">{galleryImages.map((image, i) => imageFigure(image, i))}</div>
+          </section>
+        ) : null}
 
         <div className="cip-seal">
           {["CFTV IP", "Controle de acesso", "Cerca elétrica", "Redes estruturadas", "LGPD"].map((tag) => (

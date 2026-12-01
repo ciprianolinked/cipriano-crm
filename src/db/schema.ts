@@ -91,8 +91,42 @@ export const catalogItems = pgTable("catalog_items", {
   marginPct: integer("margin_pct").notNull().default(30),
   priceCents: integer("price_cents").notNull().default(0),
   active: boolean("active").notNull().default(true),
+  /** ERP-style metadata, all optional so existing catalog items remain valid. */
+  code: text("code"),
+  brand: text("brand"),
+  segment: text("segment"),
+  tags: text("tags"),
+  imageUrl: text("image_url"),
+  warranty: text("warranty"),
+  leadTime: text("lead_time"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+/** Images pasted or uploaded into a proposal, with free positioning and sizing. */
+export const proposalImages = pgTable("proposal_images", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  proposalId: uuid("proposal_id").notNull(),
+  data: bytea("data").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileName: text("file_name").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  x: integer("x").notNull().default(0),
+  y: integer("y").notNull().default(0),
+  width: integer("width").notNull().default(420),
+  height: integer("height").notNull().default(260),
+  rotation: integer("rotation").notNull().default(0),
+  opacity: integer("opacity").notNull().default(100),
+  zIndex: integer("z_index").notNull().default(1),
+  caption: text("caption").notNull().default(""),
+  scope: text("scope").notNull().default("Geral"),
+  includeInPdf: boolean("include_in_pdf").notNull().default(true),
+  linkToScopeSection: boolean("link_to_scope_section").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type ProposalImageRow = typeof proposalImages.$inferSelect;
 
 /** Histórico de revisão de preços do fornecedor (para justificar reajustes ao cliente). */
 export const catalogPriceRevisions = pgTable("catalog_price_revisions", {

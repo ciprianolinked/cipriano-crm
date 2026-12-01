@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { brl, fmtDate, fmtDateTime } from "@/lib/brand";
 import { calcTotals } from "@/lib/proposal/catalog";
 import {
@@ -22,13 +22,16 @@ import {
   defaultComodato,
 } from "@/lib/proposal/comodato";
 import { useLiveList } from "@/lib/use-live-list";
-import { Plus } from "lucide-react";
+import { fetchJson } from "@/lib/api-client";
+import { LoaderCircle, Plus, RefreshCw, Undo2 } from "lucide-react";
 import { CatalogPicker } from "@/components/proposal/CatalogPicker";
+import { ProposalImages, type ProposalImage } from "@/components/proposal/ProposalImages";
 import { catalogToItem, finalizeItems, internalMarginCents, isIndirectItem, pricingFrom, setItemPrice } from "@/lib/proposal/pricing";
 import { ProposalDocument, type DocData, type DocEdit, type DocSettings } from "@/components/proposal/ProposalDocument";
 import { PrintActions } from "@/components/proposal/PrintActions";
 import { ProposalDeleteButton } from "@/components/proposal/ProposalDeleteButton";
 import { isMaintenanceProposal, maintenanceSummary } from "@/lib/proposal/maintenance-plan";
+import { reanalyzableSections, type ReanalyzableSection } from "@/lib/proposal-reanalysis";
 
 export type EditorActivity = {
   id: string;
@@ -79,6 +82,7 @@ export function ProposalEditor({
   settings,
   catalog: catalogInitial,
   activities: initialActivities,
+  initialImages = [],
   revisions: initialRevisions = [],
   contracts = [],
 }: {
@@ -86,17 +90,27 @@ export function ProposalEditor({
   settings: DocSettings;
   catalog: EditorCatalogItem[];
   activities: EditorActivity[];
+  initialImages?: ProposalImage[];
   revisions?: EditorRevision[];
   contracts?: { id: string; title: string; kind: string; status: string; revision: number }[];
 }) {
   const router = useRouter();
   const [proposal, setProposal] = useState<EditorProposal>(initial);
   const [activities, setActivities] = useState<EditorActivity[]>(initialActivities);
-  const [tab, setTab] = useState<"documento" | "itens" | "crm">("documento");
+  const [images, setImages] = useState<ProposalImage[]>(initialImages);
+  const [tab, setTab] = useState<"documento" | "itens" | "crm" | "imagens">("documento");
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [aiError, setAiError] = useState("");
   const [aiBusy, setAiBusy] = useState<string | null>(null);
+  const [reanalysisBusy, setReanalysisBusy] = useState(false);
+  const [reanalysisMessage, setReanalysisMessage] = useState("");
+  const [reanalysisChanges, setReanalysisChanges] = useState<
+    { id: string; title: string; before: string; after: string }[]
+  >([]);
+  const currentProposal = useRef(proposal);
+  currentProposal.current = proposal;
   const [newActivity, setNewActivity] = useState({ kind: "seguimento", content: "", dueAt: "" });
   const [pickerOpen, setPickerOpen] = useState(false);
   // Catálogo recarregado ao voltar para a aba: itens cadastrados em outra aba aparecem aqui.
@@ -455,6 +469,80 @@ export function ProposalEditor({
     router.refresh();
   }
 
+  /** Reescreve os blocos de escopo para condizer com os itens e valores atuais do documento. */
+  async function reanalyzeSections() {
+    if (reanalysisBusy) return;
+    setReanalysisBusy(true);
+    setReanalysisMessage("");
+    setAiError("");
+    setReanalysisChanges([]);
+    const submitted = currentProposal.current;
+    try {
+      const data = await fetchJson<{
+        blocks: ReanalyzableSection[];
+        changed: string[];
+        message: string;
+      }>(`/api/proposals/${proposal.id}/reanalyze`, {
+        method: "POST",
+        body: JSON.stringify({
+          items: submitted.items,
+          sections: submitted.sections,
+          discountPct: submitted.discountPct,
+          installments: resolveValueBlock({ briefing: submitted.briefing, maintenance: false, itemCount: submitted.items.length, discountPct: submitted.discountPct }).installments,
+          clientName: submitted.clientName,
+          site: submitted.site,
+          kicker: submitted.briefing?.customKicker ?? "Proposta comercial",
+        }),
+      });
+      const live = currentProposal.current;
+      const changed = data.blocks.filter((block) => {
+        const current = live.sections.find((section) => section.id === block.id);
+        return current && current.body !== block.body;
+      });
+      if (changed.length) {
+        updateWith((prev) => ({
+          sections: prev.sections.map((section) => {
+            const next = changed.find((block) => block.id === section.id);
+            return next ? { ...section, body: next.body } : section;
+          }),
+        }));
+        setReanalysisChanges(
+          changed.map((block) => ({
+            id: block.id,
+            title: block.title,
+            before: live.sections.find((section) => section.id === block.id)?.body ?? "",
+            after: block.body,
+          })),
+        );
+      }
+      const conflict = data.blocks.length - changed.length;
+      setReanalysisMessage(
+        data.message + (conflict > 0 ? ` ${conflict} bloco(s) foram editados por você durante a análise e foram mantidos.` : ""),
+      );
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "Não foi possível reanalisar. Nenhum texto foi alterado.");
+    } finally {
+      setReanalysisBusy(false);
+    }
+  }
+
+  function undoReanalysis() {
+    const current = currentProposal.current;
+    const patch = reanalysisChanges
+      .filter((change) => current.sections.find((section) => section.id === change.id)?.body === change.after)
+      .map((change) => ({ id: change.id, body: change.before }));
+    if (patch.length) {
+      updateWith((prev) => ({
+        sections: prev.sections.map((section) => {
+          const old = patch.find((p) => p.id === section.id);
+          return old ? { ...section, body: old.body } : section;
+        }),
+      }));
+    }
+    setReanalysisChanges([]);
+    setReanalysisMessage("Reanálise desfeita nos blocos que você não editou depois. Confira o documento antes de salvar.");
+  }
+
   async function changeStage(status: string) {
     update({ status });
     setProposal((prev) => ({ ...prev, status }));
@@ -581,7 +669,7 @@ export function ProposalEditor({
             <button className="btn btn-primary" onClick={() => save()} disabled={saving}>
               {saving ? "Salvando…" : "Salvar"}
             </button>
-            <PrintActions filename={`${proposal.number}-${proposal.clientName.replace(/\s+/g, "-")}`} doc={proposal} settings={settings} />
+            <PrintActions filename={`${proposal.number}-${proposal.clientName.replace(/\s+/g, "-")}`} doc={{ ...proposal, images }} settings={settings} />
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-line/40 px-4 py-2 lg:px-6">
@@ -604,7 +692,7 @@ export function ProposalEditor({
       <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_420px] lg:p-6">
         <div className="print-area scroll-thin overflow-x-auto rounded-xl border border-line/50 bg-[#0b1728] p-4">
           <div className="mx-auto w-[794px]">
-            <ProposalDocument proposal={proposal} settings={settings} edit={docEdit} />
+            <ProposalDocument proposal={{ ...proposal, images }} settings={settings} edit={docEdit} />
           </div>
         </div>
 
@@ -684,6 +772,7 @@ export function ProposalEditor({
               [
                 ["documento", "Documento"],
                 ["itens", "Itens & valores"],
+                ["imagens", "Imagens"],
                 ["crm", "CRM"],
               ] as const
             ).map(([id, label]) => (
@@ -853,6 +942,42 @@ export function ProposalEditor({
                 >
                   + Adicionar bloco em branco
                 </button>
+
+                <div className="mt-3 space-y-2 rounded-lg border border-signal/35 bg-signal/5 p-3">
+                  <div>
+                    <div className="label-mono text-signal">Reanálise com IA</div>
+                    <p className="mt-1 text-[10.5px] leading-relaxed text-steel">
+                      Reescreve escopo, equipamentos e integração para condizer com os itens e valores atuais. Preços e itens não são alterados.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary w-full text-[11.5px]"
+                    onClick={() => void reanalyzeSections()}
+                    disabled={reanalysisBusy || saving}
+                  >
+                    {reanalysisBusy ? <LoaderCircle size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+                    {reanalysisBusy ? "Reanalisando documento…" : "Reanalisar com valores atuais"}
+                  </button>
+                  {aiError ? <p role="alert" className="text-[11px] leading-relaxed text-alarm">{aiError}</p> : null}
+                  {reanalysisMessage ? <p role="status" className="text-[11px] leading-relaxed text-silver">{reanalysisMessage}</p> : null}
+                  {reanalysisChanges.length > 0 ? (
+                    <>
+                      <button type="button" className="btn w-full text-[11px]" onClick={undoReanalysis}>
+                        <Undo2 size={12} /> Desfazer reanálise
+                      </button>
+                      {reanalysisChanges.map((change) => (
+                        <details key={change.id} className="rounded-md border border-line/60 p-2">
+                          <summary className="cursor-pointer text-[11.5px] font-medium text-white">{change.title} · antes e depois</summary>
+                          <div className="mt-2 space-y-2 text-[11px] leading-relaxed">
+                            <div><span className="text-steel">Antes</span><p className="whitespace-pre-wrap text-silver">{change.before.slice(0, 1800)}</p></div>
+                            <div><span className="text-signal">Depois</span><p className="whitespace-pre-wrap text-white">{change.after.slice(0, 1800)}</p></div>
+                          </div>
+                        </details>
+                      ))}
+                    </>
+                  ) : null}
+                </div>
               </Panel>
 
               {revisions.length > 0 ? (
@@ -1117,6 +1242,17 @@ export function ProposalEditor({
             </div>
           ) : null}
 
+          {tab === "imagens" ? (
+            <Panel title="Mapas e imagens da proposta" hint="Cole, arraste, redimensione e posicione livremente">
+              <ProposalImages
+                proposalId={proposal.id}
+                images={images}
+                onChange={setImages}
+                scopes={Array.from(new Set(proposal.items.map((item) => item.scope).filter(Boolean) as string[]))}
+              />
+            </Panel>
+          ) : null}
+
           {tab === "crm" ? (
             <div className="space-y-3">
               <Panel title="Follow-up e feedback" hint="Registre cada interação para não perder retorno">
@@ -1233,7 +1369,7 @@ export function ProposalEditor({
         <div className="flex gap-2">
           <PrintActions
             filename={`${proposal.number}-${proposal.clientName.replace(/\s+/g, "-")}`}
-            doc={proposal}
+            doc={{ ...proposal, images }}
             settings={settings}
           />
           <button className="btn btn-primary" onClick={() => save()} disabled={saving}>

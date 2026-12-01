@@ -16,9 +16,28 @@ export function PrintActions({ filename, doc, settings }: { filename: string; do
     try {
       const [{ jsPDF }, pdfKit] = await Promise.all([import("jspdf"), import("@/lib/pdf-documents")]);
       const logo = await pdfKit.loadBrandLogo();
+      const images = doc.images ?? [];
+      const withData = await Promise.all(
+        images.map(async (image) => {
+          try {
+            const res = await fetch(image.url, { cache: "force-cache" });
+            if (!res.ok) return image;
+            const blob = await res.blob();
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result));
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+            return { ...image, dataUrl };
+          } catch {
+            return image;
+          }
+        }),
+      );
       const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait", compress: true });
       await pdfKit.loadDocumentFonts(pdf);
-      pdfKit.renderProposalPdf(pdf, doc, settings, logo);
+      pdfKit.renderProposalPdf(pdf, { ...doc, images: withData }, settings, logo);
       const url = String(pdf.output("bloburl"));
       if (win) win.location.href = url;
       else window.location.href = url;
@@ -37,9 +56,28 @@ export function PrintActions({ filename, doc, settings }: { filename: string; do
     try {
       const [{ jsPDF }, pdfKit] = await Promise.all([import("jspdf"), import("@/lib/pdf-documents")]);
       const logo = await pdfKit.loadBrandLogo();
+      const images = doc.images ?? [];
+      const withData = await Promise.all(
+        images.map(async (image) => {
+          try {
+            const res = await fetch(image.url, { cache: "force-cache" });
+            if (!res.ok) return image;
+            const blob = await res.blob();
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result));
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+            return { ...image, dataUrl };
+          } catch {
+            return image;
+          }
+        }),
+      );
       const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait", compress: true });
       await pdfKit.loadDocumentFonts(pdf);
-      pdfKit.renderProposalPdf(pdf, doc, settings, logo);
+      pdfKit.renderProposalPdf(pdf, { ...doc, images: withData }, settings, logo);
       pdf.save(`${filename}.pdf`);
     } catch (err) {
       console.error("[pdf]", err);

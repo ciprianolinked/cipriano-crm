@@ -85,8 +85,40 @@ CREATE TABLE IF NOT EXISTS public.catalog_items (
   margin_pct integer DEFAULT 30 NOT NULL,
   price_cents integer DEFAULT 0 NOT NULL,
   active boolean DEFAULT true NOT NULL,
+  code text,
+  brand text,
+  segment text,
+  tags text,
+  image_url text,
+  warranty text,
+  lead_time text,
+  updated_at timestamptz DEFAULT now() NOT NULL,
   created_at timestamptz DEFAULT now() NOT NULL
 );
+
+-- Imagens da proposta: plotagens, plantas e fotos, com posição e tamanho editáveis.
+CREATE TABLE IF NOT EXISTS public.proposal_images (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+  proposal_id uuid NOT NULL,
+  data bytea NOT NULL,
+  mime_type text NOT NULL,
+  file_name text NOT NULL,
+  size_bytes integer NOT NULL,
+  x integer DEFAULT 0 NOT NULL,
+  y integer DEFAULT 0 NOT NULL,
+  width integer DEFAULT 420 NOT NULL,
+  height integer DEFAULT 260 NOT NULL,
+  rotation integer DEFAULT 0 NOT NULL,
+  opacity integer DEFAULT 100 NOT NULL,
+  z_index integer DEFAULT 1 NOT NULL,
+  caption text DEFAULT '' NOT NULL,
+  scope text DEFAULT 'Geral' NOT NULL,
+  include_in_pdf boolean DEFAULT true NOT NULL,
+  link_to_scope_section boolean DEFAULT false NOT NULL,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL
+);
+CREATE INDEX IF NOT EXISTS proposal_images_proposal_idx ON public.proposal_images (proposal_id);
 
 -- Histórico de revisão de preços do fornecedor (justificativa de reajustes).
 CREATE TABLE IF NOT EXISTS public.catalog_price_revisions (
@@ -269,6 +301,15 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
   updated_at timestamptz DEFAULT now() NOT NULL
 );
 
+-- Metadados opcionais de ERP para itens já existentes (sem sobrescrever valores preenchidos).
+ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS code text;
+ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS brand text;
+ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS segment text;
+ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS tags text;
+ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS image_url text;
+ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS warranty text;
+ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS lead_time text;
+
 -- Modalidade de contrato: 'manutencao' é recorrente; 'proposta' é fornecimento/serviço.
 ALTER TABLE public.maintenance_contracts ADD COLUMN IF NOT EXISTS contract_kind text DEFAULT 'manutencao' NOT NULL;
 ALTER TABLE public.maintenance_contracts ADD COLUMN IF NOT EXISTS contract_value_cents integer DEFAULT 0 NOT NULL;
@@ -364,7 +405,7 @@ WHERE p.items::text ~* '(monitoramento.*noc|noc\s*24|monitoramento\s*24)';
 
 COMMIT;
 
--- Confirmação: o resultado deve ser 14 no database selecionado.
+-- Confirmação: o resultado deve ser 15 no database selecionado.
 SELECT count(*) AS tabelas_do_aplicativo, current_database() AS database_atual
 FROM pg_tables
 WHERE schemaname = 'public'
@@ -373,5 +414,5 @@ WHERE schemaname = 'public'
     'catalog_price_revisions', 'maintenance_contracts',
     'maintenance_readjusts', 'maintenance_document_revisions',
     'ipca_history', 'economic_index_values', 'reference_files',
-    'delivery_terms', 'service_orders', 'app_settings'
+    'delivery_terms', 'service_orders', 'proposal_images', 'app_settings'
   );

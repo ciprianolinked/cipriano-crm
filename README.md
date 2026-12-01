@@ -110,3 +110,18 @@ O teste de navegador verifica envio do texto não salvo, atualização do docume
 - Minutas contratuais exigem revisão humana/jurídica antes da assinatura.
 
 Referência oficial: https://docs.github.com/en/repositories/working-with-files/managing-files/adding-a-file-to-a-repository
+
+## Catálogo ERP, imagens e reanálise da proposta
+
+- Catálogo: código/SKU, marca, segmento, tags, garantia, prazo, URL de imagem e histórico de preço. Use busca por termos, filtros de segmento/categoria/marca/tipo e “Ver arquivados”. Arquivar não apaga o histórico.
+- Imagens na proposta: aba **Imagens**. Cole com Ctrl+V, arraste arquivos ou use o botão. Arraste na área para posicionar, redimensione pelo canto e ajuste legenda, escopo, opacidade, rotação e inclusão no PDF.
+- Imagens do catálogo: o seletor mostra a miniatura quando o item tem URL de imagem. Você decide incluir ou não (o botão “Incluir” adiciona o item; a imagem entra se o item tiver URL cadastrada).
+- Escopo na inclusão: escolha o segmento antes de incluir itens do catálogo. Isso organiza CFTV IP, Controle de Acesso e outros escopos no mesmo documento.
+- Reanálise com IA: no painel de blocos, “Reanalisar com valores atuais” lê os itens e valores do editor — inclusive alterações não salvas — e reescreve blocos de escopo, equipamentos e integração. A IA não altera preços nem itens; respostas com números divergentes ou itens omitidos são recusadas. Revise o antes/depois e use “Desfazer reanálise” se quiser.
+- Configuração de IA: `OPENAI_API_KEY` é obrigatória; `OPENAI_MODEL` (padrão `gpt-4o-mini`) e `OPENAI_BASE_URL` são opcionais.
+
+## Testes adicionais
+
+```bash
+npx tsx --test tests/pricing.test.ts tests/proposal-features.test.ts tests/os-rewrite.test.ts tests/document-output.test.ts
+```

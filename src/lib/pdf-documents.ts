@@ -62,6 +62,7 @@ export type PdfProposalData = {
   warranty: string | null;
   artIncluded: boolean;
   briefing?: Record<string, unknown> | null;
+  images?: { url: string; dataUrl?: string | null; caption: string; fileName: string; scope: string; includeInPdf: boolean; linkToScopeSection: boolean; rotation: number; opacity: number }[];
 };
 
 const W = 210;
@@ -506,6 +507,36 @@ export class A4Sheet {
     this.y += height;
   }
 
+  /** Draws proposal figures with caption and a stable number, keeping them inside the page. */
+  figures(images: { url: string; dataUrl?: string | null; caption: string; fileName: string; scope: string; includeInPdf: boolean; linkToScopeSection: boolean; rotation: number; opacity: number }[]) {
+    const pdf = this.pdf;
+    let index = 1;
+    for (const image of images) {
+      if (!image.includeInPdf) continue;
+      const source = image.dataUrl || image.url;
+      const maxWidth = CONTENT * 0.82;
+      const maxHeight = 95;
+      const width = maxWidth;
+      const height = Math.max(18, Math.min(maxHeight, width * 0.62));
+      if (this.y + height + 16 > CONTENT_BOTTOM) this.newPage();
+      const y = this.y + 4;
+      pdf.setFillColor(...C.pale);
+      pdf.setDrawColor(...C.rule);
+      pdf.setLineWidth(0.3);
+      pdf.roundedRect(M.left, y, width + 8, height + 12, 1, 1, "S");
+      try {
+        pdf.addImage(source, "DATA_URL", M.left + 4, y + 4, width, height, undefined, "FAST");
+      } catch {
+        // A broken/unsupported image must not stop the document from being generated.
+      }
+      this.y = y + height + 14;
+      this.setBody(8.6, false, C.steel);
+      pdf.text(clip(pdf, `Figura ${String(index).padStart(2, "0")} · ${image.caption || image.fileName}`, CONTENT), M.left, this.y);
+      this.y += 6;
+      index++;
+    }
+  }
+
   seal(tags: string[]) {
     if (!tags.length) return;
     if (this.y > M.top + 1) this.y += 8;
@@ -757,6 +788,13 @@ export function renderProposalPdf(pdf: jsPDF, doc: PdfProposalData, settings: Pd
     }
     sheet.space(4.5);
   });
+
+  const gallery = (doc.images ?? []).filter((image) => image.includeInPdf && !image.linkToScopeSection);
+  if (gallery.length) {
+    sheet.heading("FIG.", "Anexos gráficos");
+    sheet.paragraph("Mapas de pontos, plantas e demais documentos gráficos que integram esta proposta.");
+    sheet.figures(gallery);
+  }
 
   sheet.seal(["CFTV IP", "CONTROLE DE ACESSO", "CERCA ELÉTRICA", "REDES ESTRUTURADAS", "LGPD"]);
   sheet.finalize();
