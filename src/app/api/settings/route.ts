@@ -1,132 +1,91 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import {
-  settings,
-  proposals,
-  clients,
-  activities,
-  serviceOrders,
-  contracts,
-  handoverTerms,
-} from "@/db/schema";
-import { ensureSeeded } from "@/db/seed";
+import { appSettings } from "@/db/schema";
+import { getSettings } from "@/lib/data";
+import { broadcastSync } from "@/lib/realtime-sync";
+import { testAiConnection } from "@/lib/ai-providers";
+
+export const dynamic = "force-dynamic";
+
+function mask(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const v = value.trim();
+  if (!v) return null;
+  return v.length <= 8 ? "••••" : `${v.slice(0, 3)}••••${v.slice(-3)}`;
+}
 
 export async function GET() {
-  try {
-    await ensureSeeded();
-    const rows = await db
-      .select()
-      .from(settings)
-      .where(eq(settings.id, "default"))
-      .limit(1);
-
-    const row = rows[0];
-    if (!row) {
-      return NextResponse.json({ error: "Settings not found" }, { status: 404 });
-    }
-
-    const aiConfigured = Boolean(
-      row.geminiApiKey || process.env.GEMINI_API_KEY || row.openaiApiKey || process.env.OPENAI_API_KEY
-    );
-
-    return NextResponse.json({
-      settings: {
-        ...row,
-        geminiApiKey: row.geminiApiKey ? "••••••••" : null,
-        openaiApiKey: row.openaiApiKey ? "••••••••" : null,
-      },
-      aiConfigured,
-    });
-  } catch (error) {
-    console.error("GET /api/settings error:", error);
-    return NextResponse.json({ error: "Erro ao carregar configurações" }, { status: 500 });
-  }
+  const settings = await getSettings();
+  return NextResponse.json({
+    settings: {
+      ...settings,
+      // Chaves nunca são devolvidas inteiras para o navegador
+      geminiApiKey: mask(settings.geminiApiKey),
+      openaiApiKey: mask(settings.openaiApiKey),
+    },
+    aiConfigured: Boolean(settings.geminiApiKey || settings.openaiApiKey),
+  });
 }
 
-export async function PUT(req: NextRequest) {
-  try {
-    await ensureSeeded();
-    const body = await req.json();
+const GEMINI_MODEL_PATTERN = /^[a-z0-9][a-z0-9._-]{2,80}$/i;
 
-    const currentRows = await db
-      .select()
-      .from(settings)
-      .where(eq(settings.id, "default"))
-      .limit(1);
-    const current = currentRows[0];
+export async function PATCH(request: Request) {
+  const current = await getSettings();
+  const body = (await request.json()) as Record<string, unknown>;
+  const patch: Record<string, unknown> = { updatedAt: new Date() };
 
-    const nextGeminiKey =
-      body.geminiApiKey === undefined || body.geminiApiKey === "••••••••"
-        ? current?.geminiApiKey ?? null
-        : body.geminiApiKey?.trim() || null;
+  const textFields = [
+    "companyName",
+    "legalName",
+    "tagline",
+    "director",
+    "role",
+    "phone",
+    "landline",
+    "email",
+    "site",
+    "address",
+    "cnpj",
+    "crea",
+    "hours",
+    "defaultPaymentTerms",
+    "defaultDeliveryTime",
+    "defaultWarranty",
+    "openaiBaseUrl",
+    "openaiModel",
+  ];
+  for (const field of textFields) if (field in body) patch[field] = String(body[field] ?? "").trim();
 
-    const nextOpenaiKey =
-      body.openaiApiKey === undefined || body.openaiApiKey === "••••••••"
-        ? current?.openaiApiKey ?? null
-        : body.openaiApiKey?.trim() || null;
+  if ("defaultValidityDays" in body)
+    patch.defaultValidityDays = Math.max(1, Math.round(Number(body.defaultValidityDays ?? 15)));
 
-    const [updated] = await db
-      .update(settings)
-      .set({
-        companyName: body.companyName ?? current.companyName,
-        legalName: body.legalName ?? current.legalName,
-        tagline: body.tagline ?? current.tagline,
-        director: body.director ?? current.director,
-        role: body.role ?? current.role,
-        phone: body.phone ?? current.phone,
-        landline: body.landline ?? current.landline,
-        email: body.email ?? current.email,
-        site: body.site ?? current.site,
-        address: body.address ?? current.address,
-        cnpj: body.cnpj ?? current.cnpj,
-        crea: body.crea ?? current.crea,
-        hours: body.hours ?? current.hours,
-        defaultValidityDays: Number(body.defaultValidityDays ?? current.defaultValidityDays) || 15,
-        defaultPaymentTerms: body.defaultPaymentTerms ?? current.defaultPaymentTerms,
-        defaultDeliveryTime: body.defaultDeliveryTime ?? current.defaultDeliveryTime,
-        defaultWarranty: body.defaultWarranty ?? current.defaultWarranty,
-        geminiApiKey: nextGeminiKey,
-        geminiModels: Array.isArray(body.geminiModels) ? body.geminiModels : current.geminiModels,
-        openaiApiKey: nextOpenaiKey,
-        openaiBaseUrl: body.openaiBaseUrl !== undefined ? body.openaiBaseUrl || null : current.openaiBaseUrl,
-        openaiModel: body.openaiModel !== undefined ? body.openaiModel || null : current.openaiModel,
-        updatedAt: new Date(),
-      })
-      .where(eq(settings.id, "default"))
-      .returning();
-
-    return NextResponse.json({
-      settings: {
-        ...updated,
-        geminiApiKey: updated.geminiApiKey ? "••••••••" : null,
-        openaiApiKey: updated.openaiApiKey ? "••••••••" : null,
-      },
-      aiConfigured: Boolean(updated.geminiApiKey || updated.openaiApiKey),
-    });
-  } catch (error) {
-    console.error("PUT /api/settings error:", error);
-    return NextResponse.json({ error: "Erro ao salvar configurações" }, { status: 500 });
+  if ("geminiApiKey" in body) {
+    const value = String(body.geminiApiKey ?? "").trim();
+    patch.geminiApiKey = value || null;
   }
-}
-
-export async function DELETE() {
-  try {
-    await ensureSeeded();
-    await db.delete(activities);
-    await db.delete(handoverTerms);
-    await db.delete(contracts);
-    await db.delete(serviceOrders);
-    await db.delete(proposals);
-    await db.delete(clients);
-    await db
-      .update(settings)
-      .set({ proposalCounter: 0, osCounter: 0, termCounter: 0, updatedAt: new Date() })
-      .where(eq(settings.id, "default"));
-
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    console.error("DELETE /api/settings reset error:", error);
-    return NextResponse.json({ error: "Erro ao zerar dados" }, { status: 500 });
+  if ("openaiApiKey" in body) {
+    const value = String(body.openaiApiKey ?? "").trim();
+    patch.openaiApiKey = value || null;
   }
+
+  if ("geminiModels" in body) {
+    const raw = Array.isArray(body.geminiModels) ? body.geminiModels : [];
+    const models = raw
+      .map((m) => String(m ?? "").trim())
+      .filter((m) => GEMINI_MODEL_PATTERN.test(m))
+      .slice(0, 12);
+    patch.geminiModels = models.length ? models : ["gemini-2.5-flash"];
+  }
+
+  const [row] = await db.update(appSettings).set(patch).where(eq(appSettings.id, current.id)).returning();
+
+  broadcastSync("settings");
+  return NextResponse.json({
+    settings: {
+      ...row,
+      geminiApiKey: mask(row.geminiApiKey),
+      openaiApiKey: mask(row.openaiApiKey),
+    },
+  });
 }

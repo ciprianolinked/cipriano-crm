@@ -1,241 +1,155 @@
-"use client";
-
-import React, { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { Plus, Search } from "lucide-react";
-import {
-  formatBRL,
-  formatDateBR,
-  getStageMeta,
-  addDays,
-  PROPOSAL_TYPES,
-} from "@/lib/format";
+import { brl, fmtDate } from "@/lib/brand";
+import { ensureBootstrap, listProposals } from "@/lib/data";
+import { STAGES, PROPOSAL_TYPES } from "@/lib/proposal/types";
+import { isMaintenanceProposal } from "@/lib/proposal/maintenance-plan";
+import { loadDatabasePage } from "@/components/system/load-database-page";
+import { ProposalDeleteButton } from "@/components/proposal/ProposalDeleteButton";
 
-interface ProposalRow {
-  id: string;
-  number: string;
-  type: string;
-  status: string;
-  archived: boolean;
-  clientName: string;
-  contact: string;
-  totalCents: number;
-  issuedAt: string;
-  validityDays: number;
-  nextActionNote: string | null;
-  items: Array<{ desc: string }>;
-}
+export const dynamic = "force-dynamic";
 
-function ProposalsListInner() {
-  const searchParams = useSearchParams();
-  const initialType = searchParams.get("tipo") ?? "all";
-  const [typeFilter, setTypeFilter] = useState(initialType);
-  const [query, setQuery] = useState("");
-  const [proposals, setProposals] = useState<ProposalRow[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    setTypeFilter(searchParams.get("tipo") ?? "all");
-  }, [searchParams]);
-
-  useEffect(() => {
-    fetch("/api/proposals")
-      .then((r) => r.json())
-      .then((d) => setProposals(d.proposals ?? []))
-      .finally(() => setLoading(false));
-  }, []);
-
-  const active = proposals.filter((p) => !p.archived);
-  const filtered = active.filter((p) => {
-    if (typeFilter !== "all" && p.type !== typeFilter) return false;
-    if (query.trim()) {
-      const q = query.toLowerCase();
-      return (
-        p.number.toLowerCase().includes(q) ||
-        p.clientName.toLowerCase().includes(q) ||
-        (p.contact ?? "").toLowerCase().includes(q)
-      );
-    }
-    return true;
+export default async function ProposalsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ arquivadas?: string; tipo?: string }>;
+}) {
+  const loaded = await loadDatabasePage(async () => {
+    await ensureBootstrap();
+    return listProposals(true);
   });
-
-  const totalEmitted = active.reduce((acc, p) => acc + p.totalCents, 0);
+  if (!loaded.ok) return loaded.recovery;
+  const params = await searchParams;
+  const includeArchived = params.arquivadas === "1";
+  const typeFilter = params.tipo ?? "todos";
+  const allRows = loaded.data;
+  const rows = allRows
+    .filter((p) => (includeArchived || !p.archived) && (typeFilter === "todos" || p.type === typeFilter))
+    .sort((a, b) => new Date(b.issuedAt).getTime() - new Date(a.issuedAt).getTime());
+  const total = rows.reduce((a, p) => a + p.totalCents, 0);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+    <div className="mx-auto max-w-[1400px] px-4 py-5 lg:px-7 lg:py-7">
+      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line/50 pb-4">
         <div>
-          <p className="label-mono text-signal">Documentos</p>
-          <h1 className="mt-1 font-display text-2xl font-bold text-white">Propostas comerciais</h1>
-          <p className="mt-1 text-sm text-steel">
-            {active.length} documentos · {formatBRL(totalEmitted)} em valor emitido. Edite, duplique
-            e baixe em PDF A4.
+          <div className="label-mono text-signal">Documentos</div>
+          <h1 className="mt-2 font-display text-[clamp(1.5rem,2.6vw,2rem)] font-semibold text-white">
+            Propostas comerciais
+          </h1>
+          <p className="mt-1 text-[12.5px] text-steel">
+            {rows.length} documentos · {brl(total / 100)} em valor emitido. Edite, duplique e baixe em PDF A4.
           </p>
         </div>
-        <Link href="/propostas/nova" className="btn btn-primary">
-          <Plus className="h-4 w-4" />
-          Nova proposta
-        </Link>
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setTypeFilter("all")}
-            className={`btn py-1.5 text-xs ${
-              typeFilter === "all" ? "border-signal/60 bg-signal/15 text-white" : ""
-            }`}
+          <Link href="/propostas/nova" className="btn btn-primary">
+            Nova proposta
+          </Link>
+          <Link href={includeArchived ? "/propostas" : "/propostas?arquivadas=1"} className="btn">
+            {includeArchived ? "Ocultar arquivadas" : "Ver arquivadas"}
+          </Link>
+        </div>
+      </header>
+
+      <nav className="mt-3 flex flex-wrap gap-1.5">
+        <Link
+          href={`/propostas${includeArchived ? "?arquivadas=1" : ""}`}
+          className={`chip ${typeFilter === "todos" ? "!border-signal/60 !text-signal" : ""}`}
+        >
+          Todos os formatos
+        </Link>
+        {PROPOSAL_TYPES.map((type) => (
+          <Link
+            key={type.id}
+            href={`/propostas?tipo=${type.id}${includeArchived ? "&arquivadas=1" : ""}`}
+            className={`chip ${typeFilter === type.id ? "!border-signal/60 !text-signal" : ""}`}
           >
-            Todos os formatos
-          </button>
-          {PROPOSAL_TYPES.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setTypeFilter(t.key)}
-              className={`btn py-1.5 text-xs ${
-                typeFilter === t.key ? "border-signal/60 bg-signal/15 text-white" : ""
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+            {type.label}
+          </Link>
+        ))}
+      </nav>
 
-        <div className="relative w-full md:w-72">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-steel" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar número, cliente ou contato..."
-            className="field pl-9 text-xs"
-          />
-        </div>
-      </div>
-
-      {/* Table */}
-      <section className="card overflow-hidden">
-        <div className="overflow-x-auto scroll-thin">
-          <table className="w-full text-left text-xs">
+      <section className="card mt-4 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[900px] text-left text-[12px]">
             <thead>
-              <tr className="border-b border-line/70 bg-abyss2/60 font-mono text-[10px] uppercase tracking-[0.16em] text-steel">
-                <th className="px-4 py-3">Número</th>
-                <th className="px-4 py-3">Cliente</th>
-                <th className="px-4 py-3">Formato</th>
-                <th className="px-4 py-3">Etapa</th>
-                <th className="px-4 py-3">Valor</th>
-                <th className="px-4 py-3">Emissão</th>
-                <th className="px-4 py-3">Validade</th>
-                <th className="px-4 py-3">Próxima ação</th>
-                <th className="px-4 py-3 text-right">Ação</th>
+              <tr className="bg-navy/50 font-mono text-[9px] uppercase tracking-[0.14em] text-steel">
+                <th className="px-4 py-2.5">Número</th>
+                <th className="px-4 py-2.5">Cliente</th>
+                <th className="px-4 py-2.5">Formato</th>
+                <th className="px-4 py-2.5">Etapa</th>
+                <th className="px-4 py-2.5 text-right">Valor</th>
+                <th className="px-4 py-2.5">Emissão</th>
+                <th className="px-4 py-2.5">Validade</th>
+                <th className="px-4 py-2.5">Próxima ação</th>
+                <th className="px-4 py-2.5" />
               </tr>
             </thead>
-            <tbody className="divide-y divide-line/40">
-              {loading ? (
-                <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-steel">
-                    Carregando propostas...
-                  </td>
-                </tr>
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-steel">
-                    Nenhuma proposta encontrada neste filtro.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((p) => {
-                  const st = getStageMeta(p.status);
-                  const validUntil = addDays(new Date(p.issuedAt), p.validityDays || 15);
-                  const isMaintenance = p.items?.some((i) =>
-                    i.desc.toLowerCase().includes("manutenção")
-                  );
-                  return (
-                    <tr key={p.id} className="transition hover:bg-navy2/40">
-                      <td className="px-4 py-3.5 font-mono font-semibold text-signal">
-                        <Link href={`/propostas/${p.id}`} className="hover:underline">
-                          {p.number}
-                        </Link>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <Link
-                          href={`/propostas/${p.id}`}
-                          className="font-medium text-white hover:underline"
-                        >
-                          {p.clientName}
-                        </Link>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-steel">
-                          {p.contact && <span>{p.contact}</span>}
-                          {isMaintenance && (
-                            <span className="chip border-signal/30 bg-signal/10 text-signal">
-                              Manutenção mensal
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-[11px] text-silver">{p.type}</td>
-                      <td className="px-4 py-3.5">
-                        <span className={`chip border ${st.badge}`}>{st.shortLabel}</span>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono font-medium text-white">
-                        {formatBRL(p.totalCents)}
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-steel">
-                        {formatDateBR(p.issuedAt)}
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-steel">
-                        {formatDateBR(validUntil)}
-                      </td>
-                      <td className="max-w-[220px] truncate px-4 py-3.5 text-silver/80">
-                        {p.nextActionNote || "—"}
-                      </td>
-                      <td className="px-4 py-3.5 text-right">
-                        <Link
-                          href={`/propostas/${p.id}`}
-                          className="btn px-2.5 py-1 text-[11.5px]"
-                        >
+            <tbody>
+              {rows.map((p) => {
+                const stage = STAGES.find((s) => s.id === p.status);
+                const groupId = p.revisionGroupId ?? p.id;
+                const revisionCount = allRows.filter((row) => (row.revisionGroupId ?? row.id) === groupId).length;
+                const expiry = new Date(new Date(p.issuedAt).getTime() + p.validityDays * 86_400_000);
+                const expired = expiry.getTime() < Date.now() && p.status !== "ganho" && p.status !== "perdido";
+                return (
+                  <tr key={p.id} className="border-t border-line/40 text-silver hover:bg-navy/25">
+                    <td className="px-4 py-2.5 font-mono text-[10.5px] text-signal">
+                      <Link href={`/propostas/${p.id}`}>{p.number}</Link>
+                      {p.archived ? <span className="ml-1 text-steel">· arq</span> : null}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <Link href={`/propostas/${p.id}`} className="hover:text-signal">
+                        {p.clientName}
+                      </Link>
+                      <div className="text-[10px] text-steel">{p.contact}</div>
+                      {isMaintenanceProposal(p.briefing) ? <span className="chip mt-1 !border-signal/30 !text-signal !text-[8px]">Manutenção mensal</span> : null}
+                    </td>
+                    <td className="px-4 py-2.5 text-[11px] text-steel">{p.type.replace("_", " & ")}</td>
+                    <td className="px-4 py-2.5">
+                      <span className="chip" style={{ borderColor: `${stage?.accent}66`, color: stage?.accent }}>
+                        {stage?.label.split(" ")[0]}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-medium">{brl(p.totalCents / 100)}</td>
+                    <td className="px-4 py-2.5 text-[11px] text-steel">{fmtDate(p.issuedAt)}</td>
+                    <td className={`px-4 py-2.5 text-[11px] ${expired ? "text-amber" : "text-steel"}`}>{fmtDate(expiry)}</td>
+                    <td className="px-4 py-2.5 text-[11px] text-steel">{p.nextActionNote ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <div className="flex flex-col items-end gap-2">
+                        <Link href={`/propostas/${p.id}`} className="text-[10.5px] text-signal hover:underline">
                           Abrir / reformular
                         </Link>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
+                        <ProposalDeleteButton id={p.id} number={p.number} revisionCount={revisionCount} compact />
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {rows.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="px-4 py-8 text-center text-[12px] text-steel">
+                    Nenhuma proposta neste filtro. <Link href="/propostas/nova" className="text-signal">Gerar agora</Link>.
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </div>
       </section>
 
-      {/* Format Guide Cards */}
-      <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {PROPOSAL_TYPES.map((t) => {
-          const count = active.filter((p) => p.type === t.key).length;
+      <section className="mt-3 grid gap-2 sm:grid-cols-3">
+        {PROPOSAL_TYPES.map((type) => {
+          const count = rows.filter((p) => p.type === type.id).length;
           return (
-            <div key={t.key} className="card p-5">
+            <div key={type.id} className="card p-3">
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-semibold text-white">{t.label}</h3>
-                <span className="chip border-signal/35 bg-signal/10 text-signal">{count}</span>
+                <span className="font-display text-[12.5px] font-semibold text-white">{type.label}</span>
+                <span className="chip">{count}</span>
               </div>
-              <div className="mt-1 font-mono text-[10px] uppercase tracking-[0.14em] text-steel">
-                {t.pages}
-              </div>
-              <p className="mt-2.5 text-xs leading-relaxed text-silver/80">{t.desc}</p>
+              <p className="mt-1 text-[10.5px] leading-snug text-steel">{type.pages} · {type.description}</p>
             </div>
           );
         })}
       </section>
     </div>
-  );
-}
-
-export default function PropostasPage() {
-  return (
-    <Suspense fallback={<div className="card p-6 text-sm text-steel">Carregando...</div>}>
-      <ProposalsListInner />
-    </Suspense>
   );
 }

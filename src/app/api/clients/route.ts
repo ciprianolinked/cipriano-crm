@@ -1,55 +1,21 @@
-import { NextRequest, NextResponse } from "next/server";
-import { desc } from "drizzle-orm";
-import crypto from "crypto";
+import { NextResponse } from "next/server";
+import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { clients } from "@/db/schema";
-import { ensureSeeded } from "@/db/seed";
+import { ensureBootstrap, listClients } from "@/lib/data";
+import { parseClientInput } from "@/lib/client-input";
+import { normalizeDocument } from "@/lib/cnpj";
 
-export async function GET() {
-  try {
-    await ensureSeeded();
-    const rows = await db.select().from(clients).orderBy(desc(clients.createdAt));
-    return NextResponse.json({ clients: rows });
-  } catch (error) {
-    console.error("GET /api/clients error:", error);
-    return NextResponse.json({ error: "Erro ao listar clientes" }, { status: 500 });
+export const dynamic = "force-dynamic";
+export async function GET() { await ensureBootstrap(); return NextResponse.json({ clients: await listClients() }); }
+export async function POST(request: Request) {
+  let values: ReturnType<typeof parseClientInput>;
+  try { values = parseClientInput(await request.json()); }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Dados inválidos." }, { status: 400 }); }
+  if (values.document) {
+    const [existing] = await db.select({ id: clients.id }).from(clients).where(sql`upper(regexp_replace(${clients.document}, '[^a-zA-Z0-9]', '', 'g')) = ${normalizeDocument(values.document)}`).limit(1);
+    if (existing) return NextResponse.json({ error: "Já existe um cliente com esse documento. Localize-o na lista para editar.", clientId: existing.id }, { status: 409 });
   }
-}
-
-export async function POST(req: NextRequest) {
-  try {
-    await ensureSeeded();
-    const body = await req.json();
-    const name = String(body.name ?? "").trim();
-    if (!name) {
-      return NextResponse.json({ error: "Nome do cliente é obrigatório" }, { status: 400 });
-    }
-
-    const now = new Date();
-    const [created] = await db
-      .insert(clients)
-      .values({
-        id: crypto.randomUUID(),
-        name,
-        company: String(body.company ?? name).trim() || name,
-        contactName: body.contactName ? String(body.contactName).trim() : null,
-        email: body.email ? String(body.email).trim() : null,
-        phone: body.phone ? String(body.phone).trim() : null,
-        document: body.document ? String(body.document).trim() : null,
-        address: body.address ? String(body.address).trim() : null,
-        city: body.city ? String(body.city).trim() : null,
-        state: body.state ? String(body.state).trim() : null,
-        segment: body.segment ? String(body.segment).trim() : null,
-        source: body.source ? String(body.source).trim() : null,
-        notes: body.notes ? String(body.notes).trim() : null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
-
-    return NextResponse.json({ client: created }, { status: 201 });
-  } catch (error) {
-    console.error("POST /api/clients error:", error);
-    return NextResponse.json({ error: "Erro ao cadastrar cliente" }, { status: 500 });
-  }
+  const [row] = await db.insert(clients).values({ ...values, name: values.name! }).returning();
+  return NextResponse.json({ client: row }, { status: 201 });
 }

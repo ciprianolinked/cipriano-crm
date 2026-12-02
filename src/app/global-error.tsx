@@ -1,44 +1,7 @@
 "use client";
 
-import React from "react";
+import "./globals.css";
 
-export default function GlobalError({
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
-  return (
-    <html lang="pt-BR">
-      <body className="flex min-h-screen items-center justify-center bg-[#050c18] p-6 text-[#c6d2e0]">
-        <div className="w-full max-w-lg rounded-2xl border border-[#1b3a5e] bg-[#0a192f] p-6">
-          <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#00e5ff]">
-            Cipriano Tech &amp; Security
-          </div>
-          <h1 className="mt-2 text-xl font-bold text-white">
-            Ocorreu um erro temporário no servidor
-          </h1>
-          <p className="mt-2 text-sm text-[#9fb2c7]">
-            Recarregue a página ou acesse <code>/diagnostico</code> para sincronizar o banco de
-            dados PostgreSQL sem perder registros.
-          </p>
-          <div className="mt-4 flex gap-3">
-            <button
-              type="button"
-              onClick={() => reset()}
-              className="rounded-lg bg-[#00e5ff] px-4 py-2 text-xs font-semibold text-[#04121f]"
-            >
-              Recarregar
-            </button>
-            <a
-              href="/diagnostico"
-              className="rounded-lg border border-[#1b3a5e] px-4 py-2 text-xs text-white"
-            >
-              Abrir Diagnóstico
-            </a>
-          </div>
-        </div>
-      </body>
-    </html>
-  );
+export default function GlobalError({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  return <html lang="pt-BR"><body><main className="grid min-h-screen place-items-center bg-abyss px-5 py-12"><section className="card w-full max-w-xl p-8"><div className="label-mono text-signal">Cipriano Tech &amp; Security</div><h1 className="mt-3 font-display text-2xl font-semibold text-white">O aplicativo não pôde iniciar</h1><p className="mt-3 text-sm leading-relaxed text-steel">Confira a configuração do banco e os Runtime Logs do deployment na Vercel. O guia de publicação continua disponível mesmo sem o banco configurado.</p><div className="mt-6 flex flex-wrap gap-3"><button className="btn btn-primary" onClick={reset}>Tentar novamente</button><a className="btn" href="/guia-publicacao">Guia de publicação</a><a className="btn" href="/diagnostico">Diagnóstico</a></div></section></main></body></html>;
 }
