@@ -25,6 +25,7 @@ import {
   Search,
 } from "lucide-react";
 import { LetterheadDoc, type LetterheadSettings } from "@/components/LetterheadDoc";
+import { CatalogPickerRow } from "@/components/CatalogPickerRow";
 import {
   formatBRL,
   formatReais,
@@ -36,7 +37,32 @@ import {
   calcSalePriceFromCost,
 } from "@/lib/format";
 import { READY_BLOCK_LIBRARY, DEFAULT_MATRIX_ROWS } from "@/lib/clauses";
+import { matchesQuery, findCatalogMatch } from "@/lib/search";
 import type { ProposalItem, ProposalSection, ProposalImage } from "@/db/schema";
+
+function defaultScopeOf(item: ProposalItem): string {
+  return (
+    item.scope?.trim() ||
+    (item.kind === "servico" ? "Projeto e Serviços Técnicos" : "Equipamentos e Infraestrutura")
+  );
+}
+
+function buildScopeGroups(items: ProposalItem[]): Array<{
+  scope: string;
+  items: Array<{ item: ProposalItem; index: number }>;
+}> {
+  const groups: Array<{ scope: string; items: Array<{ item: ProposalItem; index: number }> }> = [];
+  items.forEach((item, index) => {
+    const scopeName = defaultScopeOf(item);
+    let group = groups.find((g) => g.scope === scopeName);
+    if (!group) {
+      group = { scope: scopeName, items: [] };
+      groups.push(group);
+    }
+    group.items.push({ item, index });
+  });
+  return groups;
+}
 
 interface ProposalDetail {
   id: string;
@@ -101,6 +127,8 @@ interface CatalogOption {
   unit: string;
   supplierPriceCents: number;
   priceCents: number;
+  warranty: string | null;
+  leadTime: string | null;
   imageUrl: string | null;
 }
 
@@ -178,6 +206,22 @@ export default function ProposalDetailPage({
   const [customCost, setCustomCost] = useState(0);
   const [customSaveToCatalog, setCustomSaveToCatalog] = useState(false);
   const [addingCustom, setAddingCustom] = useState(false);
+
+  // Quantidade a adicionar por produto no seletor do catálogo
+  const [catalogQty, setCatalogQty] = useState<Record<string, number>>({});
+  const [openCatalogDetail, setOpenCatalogDetail] = useState<string | null>(null);
+
+  // Geração de proposta de manutenção mensal a partir desta proposta
+  const [maintOpen, setMaintOpen] = useState(false);
+  const [maintMonthly, setMaintMonthly] = useState(2500);
+  const [maintPreventives, setMaintPreventives] = useState(1);
+  const [maintCorrectives, setMaintCorrectives] = useState(1);
+  const [maintSla, setMaintSla] = useState(72);
+  const [maintInventory, setMaintInventory] = useState("");
+  const [generatingMaint, setGeneratingMaint] = useState(false);
+
+  // Aviso de sincronização em tempo real com o catálogo
+  const [catalogSyncNotice, setCatalogSyncNotice] = useState("");
 
   useEffect(() => {
     Promise.all([
@@ -437,7 +481,64 @@ export default function ProposalDetailPage({
     }
   }
 
-  /** Sincroniza custo, descrição e imagem dos itens vinculados ao Catálogo ERP. */
+  /** Aplica os valores/imagens atuais do catálogo aos itens correspondentes da proposta. */
+  function applyCatalogSnapshot(
+    prev: ProposalDetail | null,
+    catalogItems: CatalogOption[]
+  ): { next: ProposalDetail | null; changed: number; addedMatches: number } {
+    if (!prev || catalogItems.length === 0) return { next: prev, changed: 0, addedMatches: 0 };
+
+    let changed = 0;
+    let addedMatches = 0;
+    const nextItems = prev.items.map((item) => {
+      const cat = findCatalogMatch(item, catalogItems);
+      if (!cat) return item;
+
+      const baseCost = Number(
+        ((cat.supplierPriceCents || cat.priceCents) / 100).toFixed(2)
+      );
+      const m = item.markupPct ?? prev.markupPct ?? 30;
+      const b = item.bdiPct ?? prev.bdiPct ?? 0;
+      const newPrice = calcSalePriceFromCost(baseCost, m, b);
+      const newDesc = cat.description || item.desc;
+      const newSpec = cat.spec || item.spec;
+      const newUnit = cat.unit || item.unit;
+      const newImg = cat.imageUrl || item.imageUrl || null;
+      const newCatalogId = item.catalogId ?? cat.id;
+
+      const differs =
+        baseCost !== (item.cost ?? -1) ||
+        newPrice !== item.price ||
+        newDesc !== item.desc ||
+        newSpec !== item.spec ||
+        newUnit !== item.unit ||
+        newImg !== item.imageUrl ||
+        newCatalogId !== item.catalogId;
+
+      if (!differs) return item;
+      changed += 1;
+      if (!item.catalogId) addedMatches += 1;
+
+      return {
+        ...item,
+        catalogId: newCatalogId,
+        desc: newDesc,
+        spec: newSpec,
+        unit: newUnit,
+        imageUrl: newImg,
+        cost: baseCost,
+        price: newPrice,
+      };
+    });
+
+    return {
+      next: changed > 0 ? { ...prev, items: nextItems } : prev,
+      changed,
+      addedMatches,
+    };
+  }
+
+  /** Sincroniza custo, descrição e imagem dos itens com o Catálogo ERP (botão manual). */
   async function handleRefreshFromCatalog() {
     if (!proposal) return;
     setRefreshingCatalog(true);
@@ -447,38 +548,157 @@ export default function ProposalDetailPage({
       const catalogItems: CatalogOption[] = data.items ?? [];
       if (catalogItems.length > 0) setCatalog(catalogItems);
 
-      let updatedCount = 0;
-      const nextItems = proposal.items.map((item) => {
-        if (!item.catalogId) return item;
-        const cat = catalogItems.find((c) => c.id === item.catalogId);
-        if (!cat) return item;
+      const { next, changed, addedMatches } = applyCatalogSnapshot(proposal, catalogItems);
 
-        const baseCost = Number(
-          ((cat.supplierPriceCents || cat.priceCents) / 100).toFixed(2)
+      if (changed > 0) {
+        setProposal(next);
+        setDirty(true);
+        setCatalogSyncNotice(
+          `${changed} item(ns) atualizado(s) a partir do catálogo` +
+            (addedMatches > 0 ? ` (${addedMatches} vinculado(s) automaticamente)` : "") +
+            "."
         );
-        const m = item.markupPct ?? proposal.markupPct ?? 30;
-        const b = item.bdiPct ?? proposal.bdiPct ?? 0;
-        updatedCount++;
-
-        return {
-          ...item,
-          desc: cat.description || item.desc,
-          spec: cat.spec || item.spec,
-          unit: cat.unit || item.unit,
-          imageUrl: cat.imageUrl || item.imageUrl || null,
-          cost: baseCost,
-          price: calcSalePriceFromCost(baseCost, m, b),
-        };
-      });
-
-      updateField("items", nextItems);
-      notify(
-        updatedCount > 0
-          ? `${updatedCount} item(ns) sincronizado(s) com o catálogo — custo, descrição e imagem atualizados.`
-          : "Nenhum item desta proposta está vinculado ao catálogo ERP."
-      );
+        notify(
+          `${changed} item(ns) sincronizado(s) com o catálogo — custo, descrição, unidade e imagem atualizados.`
+        );
+      } else {
+        notify(
+          "Valores já estão atualizados — nenhuma diferença encontrada em relação ao catálogo ERP."
+        );
+      }
     } finally {
       setRefreshingCatalog(false);
+    }
+  }
+
+  /** Sincronização em tempo real: o catálogo alterado reflite na proposta automaticamente. */
+  useEffect(() => {
+    let cancelled = false;
+
+    async function syncCatalog(silent: boolean) {
+      try {
+        const res = await fetch("/api/catalog");
+        const data = await res.json();
+        const fresh: CatalogOption[] = data.items ?? [];
+        if (cancelled || fresh.length === 0) return;
+
+        setCatalog(fresh);
+        setProposal((prev) => {
+          if (!prev) return prev;
+          const { next, changed, addedMatches } = applyCatalogSnapshot(prev, fresh);
+          if (changed > 0) {
+            setDirty(true);
+            if (!silent) {
+              setCatalogSyncNotice(
+                `Catálogo atualizado: ${changed} item(ns) recalculado(s)` +
+                  (addedMatches > 0 ? ` · ${addedMatches} item(ns) vinculado(s)` : "") +
+                  " em tempo real."
+              );
+            }
+          }
+          return next;
+        });
+      } catch {
+        // ignora falhas de rede momentâneas
+      }
+    }
+
+    syncCatalog(true);
+    const timer = window.setInterval(() => syncCatalog(false), 20000);
+    const onFocus = () => syncCatalog(false);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  /** Reordena um item da proposta (dentro ou entre segmentos). */
+  function moveItem(index: number, dir: -1 | 1) {
+    if (!proposal) return;
+    const target = index + dir;
+    if (target < 0 || target >= proposal.items.length) return;
+    const next = [...proposal.items];
+    [next[index], next[target]] = [next[target], next[index]];
+    updateField("items", next);
+  }
+
+  /** Reordena um segmento inteiro (bloco de produtos) na proposta. */
+  function moveSegment(scope: string, dir: -1 | 1) {
+    if (!proposal) return;
+    const groups = buildScopeGroups(proposal.items).map((g) => g.items.map((x) => x.item));
+    const names = buildScopeGroups(proposal.items).map((g) => g.scope);
+    const i = names.indexOf(scope);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= names.length) return;
+    [groups[i], groups[j]] = [groups[j], groups[i]];
+    updateField("items", groups.flat());
+    notify(`Segmento "${scope}" movido para cima.`);
+  }
+
+  /** Gera uma proposta de manutenção mensal a partir dos equipamentos desta proposta. */
+  async function handleGenerateMaintenance() {
+    if (!proposal) return;
+    setGeneratingMaint(true);
+    try {
+      const equipList = proposal.items
+        .filter((it) => it.kind !== "servico")
+        .map((it) => `${it.qty} ${it.unit} ${it.desc}`)
+        .join(", ");
+
+      const res = await fetch("/api/proposals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "completa",
+          isMaintenance: true,
+          clientId: proposal.clientId,
+          clientName: proposal.clientName,
+          contact: proposal.contact,
+          clientEmail: proposal.clientEmail,
+          site: proposal.site,
+          validityDays: proposal.validityDays,
+          entryPct: 0,
+          installments: 1,
+          items: [
+            {
+              id: `maintenance-${Date.now().toString(36)}`,
+              kind: "servico",
+              scope: "Manutenção Mensal",
+              auto: "maintenance",
+              desc: "Manutenção mensal preventiva e corretiva",
+              spec: `${maintPreventives} preventiva(s)/mês · ${maintCorrectives} corretiva(s)/mês · resposta em ${maintSla} h úteis`,
+              unit: "mês",
+              qty: 12,
+              price: maintMonthly,
+            },
+          ],
+          paymentTerms: "Mensalidade via boleto bancário ou PIX corporativo",
+          deliveryTime: "Início imediato após assinatura do contrato de manutenção",
+          warranty: "Garantia técnica de execução durante toda a vigência contratual",
+          preventivesPerMonth: maintPreventives,
+          correctivesPerMonth: maintCorrectives,
+          slaHours: maintSla,
+          inventory:
+            maintInventory.trim() ||
+            equipList ||
+            "Sistemas de CFTV IP, controle de acesso, rede e energia existentes no local.",
+          briefing: `Plano de manutenção mensal derivado da proposta ${proposal.number}.`,
+        }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || "Erro ao gerar proposta de manutenção.");
+        return;
+      }
+      const d = await res.json();
+      notify(`Proposta de manutenção ${d.proposal.number} gerada com o cabeçalho oficial!`);
+      router.push(`/propostas/${d.proposal.id}`);
+    } finally {
+      setGeneratingMaint(false);
     }
   }
 
@@ -624,18 +844,11 @@ export default function ProposalDetailPage({
   const stageMeta = getStageMeta(proposal.status);
 
   // Group items by scope for Section "Lista de Equipamentos e Serviços"
-  const scopeGroups: Array<{ scope: string; items: Array<{ item: ProposalItem; index: number }> }> = [];
-  proposal.items.forEach((item, index) => {
-    const scopeName =
-      item.scope ||
-      (item.kind === "servico" ? "Projeto e Serviços Técnicos" : "Equipamentos e Infraestrutura");
-    let group = scopeGroups.find((g) => g.scope === scopeName);
-    if (!group) {
-      group = { scope: scopeName, items: [] };
-      scopeGroups.push(group);
-    }
-    group.items.push({ item, index });
-  });
+  const scopeGroups = buildScopeGroups(proposal.items);
+
+  const isMaintenanceDoc =
+    proposal.sections.some((s) => s.id === "inventario" || s.id === "reajuste") ||
+    proposal.items.some((i) => /manuten[cç][aã]o/i.test(i.desc));
 
   const enabledSections = proposal.sections
     .map((sec, originalIndex) => ({ sec, originalIndex }))
@@ -679,6 +892,33 @@ export default function ProposalDetailPage({
             <button type="button" onClick={handleGenerateOs} className="btn py-1.5 text-xs">
               <Wrench className="h-3.5 w-3.5 text-amber" />
               Gerar OS
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const equipList = proposal.items
+                  .filter((it) => it.kind !== "servico")
+                  .map((it) => `${it.qty} ${it.unit} — ${it.desc}`)
+                  .join("\n");
+                setMaintInventory(equipList);
+                setMaintMonthly(
+                  Math.max(
+                    350,
+                    Math.round(
+                      (proposal.items
+                        .filter((it) => it.kind !== "servico")
+                        .reduce((s, it) => s + it.qty * it.price, 0) /
+                        12) *
+                        0.12
+                    )
+                  )
+                );
+                setMaintOpen(true);
+              }}
+              className="btn border-armed/40 py-1.5 text-xs text-armed"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Manutenção mensal
             </button>
             <button
               type="button"
@@ -780,11 +1020,13 @@ export default function ProposalDetailPage({
         <LetterheadDoc
           settings={settings}
           docLabel={
-            proposal.type === "completa"
-              ? "Proposta comercial completa"
-              : proposal.type === "simples"
-                ? "Proposta comercial simples"
-                : "Orçamento de produtos e serviços"
+            isMaintenanceDoc
+              ? "Plano de manutenção mensal · preventiva e corretiva"
+              : proposal.type === "completa"
+                ? "Proposta comercial completa"
+                : proposal.type === "simples"
+                  ? "Proposta comercial simples"
+                  : "Orçamento de produtos e serviços"
           }
           docNumber={proposal.number}
           metaLines={[
@@ -852,6 +1094,18 @@ export default function ProposalDetailPage({
                     <div className="mt-3 space-y-4">
                       {/* Toolbar de sincronização com o Catálogo ERP */}
                       <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                        {catalogSyncNotice && (
+                          <div className="no-print flex w-full items-center justify-between gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] text-emerald-800">
+                            <span>{catalogSyncNotice}</span>
+                            <button
+                              type="button"
+                              onClick={() => setCatalogSyncNotice("")}
+                              className="font-bold text-emerald-700 hover:text-emerald-900"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        )}
                         <span className="text-[11px] text-slate-600">
                           Itens vinculados ao Catálogo ERP · sincronize quando atualizar custos no
                           catálogo.
@@ -914,9 +1168,29 @@ export default function ProposalDetailPage({
                           0
                         );
                         return (
-                          <div key={grp.scope} className="overflow-hidden rounded-lg border border-slate-200">
-                            <div className="bg-[#0A192F] px-3 py-1.5 font-display text-[11px] font-semibold text-white">
-                              {grp.scope}
+                            <div key={grp.scope} className="overflow-hidden rounded-lg border border-slate-200">
+                            <div className="flex items-center justify-between gap-2 bg-[#0A192F] px-3 py-1.5">
+                              <span className="font-display text-[11px] font-semibold text-white">
+                                {grp.scope}
+                              </span>
+                              <div className="no-print flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  title="Mover segmento para cima"
+                                  onClick={() => moveSegment(grp.scope, -1)}
+                                  className="rounded px-1.5 py-0.5 text-white/60 transition hover:bg-white/15 hover:text-white"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Mover segmento para baixo"
+                                  onClick={() => moveSegment(grp.scope, 1)}
+                                  className="rounded px-1.5 py-0.5 text-white/60 transition hover:bg-white/15 hover:text-white"
+                                >
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
                             <table className="cip-table w-full border-collapse text-[11px]">
                               <thead>
@@ -926,7 +1200,7 @@ export default function ProposalDetailPage({
                                   <th className="px-2 py-2 text-center">Qtd.</th>
                                   <th className="px-2.5 py-2 text-right">Unitário</th>
                                   <th className="px-2.5 py-2 text-right">Total</th>
-                                  <th className="no-print w-20 px-1 py-2" />
+                                  <th className="no-print w-28 px-1 py-2" />
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-200">
@@ -1001,8 +1275,24 @@ export default function ProposalDetailPage({
                                       {formatReais(item.qty * item.price)}
                                     </td>
                                     {/* Ações rápidas por item (fora da impressão) */}
-                                    <td className="no-print w-20 px-1 py-2 text-right">
-                                      <div className="flex items-center justify-end gap-1">
+                                    <td className="no-print w-28 px-1 py-2 text-right">
+                                      <div className="flex items-center justify-end gap-0.5">
+                                        <button
+                                          type="button"
+                                          title="Mover item para cima"
+                                          onClick={() => moveItem(index, -1)}
+                                          className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                                        >
+                                          <ArrowUp className="h-3.5 w-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          title="Mover item para baixo"
+                                          onClick={() => moveItem(index, 1)}
+                                          className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                                        >
+                                          <ArrowDown className="h-3.5 w-3.5" />
+                                        </button>
                                         <button
                                           type="button"
                                           title={
@@ -2530,13 +2820,113 @@ export default function ProposalDetailPage({
         </div>
       </div>
 
+      {/* Modal de geração de proposta de manutenção mensal (a partir desta proposta) */}
+      {maintOpen && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleGenerateMaintenance();
+            }}
+            className="card max-h-[88vh] w-full max-w-xl space-y-4 overflow-y-auto p-6"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="label-mono text-armed">Receita recorrente</p>
+                <h3 className="font-display text-lg font-bold text-white">
+                  Gerar proposta de manutenção mensal
+                </h3>
+                <p className="mt-1 text-xs text-steel">
+                  Usa o cliente, o local e os equipamentos desta proposta{" "}
+                  <span className="font-mono text-signal">{proposal.number}</span>, gerando um
+                  documento novo com o cabeçalho oficial de manutenção preventiva e corretiva.
+                </p>
+              </div>
+              <button type="button" onClick={() => setMaintOpen(false)} className="btn p-2">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label-mono mb-1 block">Mensalidade (R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={1}
+                  required
+                  value={maintMonthly}
+                  onChange={(e) => setMaintMonthly(Number(e.target.value))}
+                  className="field font-mono"
+                />
+              </div>
+              <div>
+                <label className="label-mono mb-1 block">SLA de resposta (h úteis)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={maintSla}
+                  onChange={(e) => setMaintSla(Number(e.target.value))}
+                  className="field font-mono"
+                />
+              </div>
+              <div>
+                <label className="label-mono mb-1 block">Preventivas / mês</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={maintPreventives}
+                  onChange={(e) => setMaintPreventives(Number(e.target.value))}
+                  className="field font-mono"
+                />
+              </div>
+              <div>
+                <label className="label-mono mb-1 block">Corretivas / mês</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={maintCorrectives}
+                  onChange={(e) => setMaintCorrectives(Number(e.target.value))}
+                  className="field font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="label-mono mb-1 block">
+                Sistemas e equipamentos cobertos (editável)
+              </label>
+              <textarea
+                rows={5}
+                value={maintInventory}
+                onChange={(e) => setMaintInventory(e.target.value)}
+                className="field text-xs"
+              />
+              <p className="mt-1 text-[10.5px] text-steel">
+                Pré-preenchido com os equipamentos desta proposta. Este texto alimenta o bloco
+                “Sistemas e equipamentos cobertos” no cabeçalho técnico do documento de manutenção.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-line/60 pt-4">
+              <button type="button" onClick={() => setMaintOpen(false)} className="btn">
+                Cancelar
+              </button>
+              <button type="submit" disabled={generatingMaint} className="btn btn-primary">
+                {generatingMaint ? "Gerando..." : "Gerar proposta de manutenção"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Catalog Modal for Editor */}
       {catalogOpen && (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="card flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden">
+          <div className="card flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-line/60 px-5 py-3.5">
               <h3 className="font-display text-base font-bold text-white">
-                Incluir item do catálogo ERP
+                Incluir item do catálogo ERP ({catalog.length} itens)
               </h3>
               <button type="button" onClick={() => setCatalogOpen(false)} className="btn p-1.5">
                 <X className="h-4 w-4" />
@@ -2549,86 +2939,78 @@ export default function ProposalDetailPage({
                   type="text"
                   value={catalogQuery}
                   onChange={(e) => setCatalogQuery(e.target.value)}
-                  placeholder="Buscar equipamento ou código..."
+                  placeholder="Buscar por nome, marca, modelo ou código (sem acentos, tolerante a erros)..."
                   className="field pl-8 text-xs"
                 />
               </div>
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto scroll-thin p-4">
               {catalog
-                .filter((c) => {
-                  if (!catalogQuery.trim()) return true;
-                  const q = catalogQuery.toLowerCase();
-                  return (
-                    c.description.toLowerCase().includes(q) || c.code.toLowerCase().includes(q)
-                  );
-                })
+                .filter((c) =>
+                  matchesQuery(
+                    `${c.description} ${c.brand ?? ""} ${c.model ?? ""} ${c.code} ${c.category} ${c.segment} ${c.spec ?? ""}`,
+                    catalogQuery
+                  )
+                )
                 .map((c) => (
-                  <div
+                  <CatalogPickerRow
                     key={c.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-line/60 bg-navy/50 p-2.5"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      {c.imageUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={c.imageUrl}
-                          alt=""
-                          className="h-9 w-9 shrink-0 rounded border border-line/70 bg-white object-contain p-0.5"
-                        />
-                      ) : (
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-line/60 bg-abyss2/70 text-steel/60">
-                          <ImageIcon className="h-3.5 w-3.5" />
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="font-mono text-[10px] text-signal">{c.code}</div>
-                        <div className="truncate text-xs font-medium text-white">{c.description}</div>
-                      </div>
-                    </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const baseCost = Number(
-                            ((c.supplierPriceCents || c.priceCents) / 100).toFixed(2)
-                          );
-                          const salePrice = calcSalePriceFromCost(
-                            baseCost,
-                            proposal.markupPct ?? 30,
-                            proposal.bdiPct ?? 0
-                          );
-                          updateField("items", [
-                            ...proposal.items,
-                            {
-                              id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                              catalogId: c.id,
-                              kind: c.kind === "servico" ? "servico" : "equipamento",
-                              scope: c.segment || c.category || "CFTV IP",
-                              desc: c.description,
-                              spec: c.spec || "",
-                              unit: c.unit || "un",
-                              qty: 1,
-                              cost: baseCost,
-                              markupPct: null,
-                              bdiPct: null,
-                              price: salePrice,
-                              imageUrl: c.imageUrl || null,
-                              showImage: true,
-                            },
-                          ]);
-                          notify(`${c.description} adicionado (custo ${formatReais(baseCost)} → venda ${formatReais(salePrice)}).`);
-                        }}
-                        className="btn btn-primary shrink-0 px-2.5 py-1 text-xs"
-                      >
-                        + {formatReais(
-                          calcSalePriceFromCost(
-                            (c.supplierPriceCents || c.priceCents) / 100,
-                            proposal.markupPct ?? 30,
-                            proposal.bdiPct ?? 0
-                          )
-                        )}
-                      </button>
-                  </div>
+                    c={c}
+                    qty={catalogQty[c.id] ?? 1}
+                    expanded={openCatalogDetail === c.id}
+                    markupPct={proposal.markupPct ?? 30}
+                    bdiPct={proposal.bdiPct ?? 0}
+                    onQty={(v) => setCatalogQty((prev) => ({ ...prev, [c.id]: v }))}
+                    onToggleDetail={() =>
+                      setOpenCatalogDetail((prev) => (prev === c.id ? null : c.id))
+                    }
+                    onAdd={() => {
+                      const qtyToAdd = Math.max(1, catalogQty[c.id] ?? 1);
+                      const baseCost = Number(
+                        ((c.supplierPriceCents || c.priceCents) / 100).toFixed(2)
+                      );
+                      const salePrice = calcSalePriceFromCost(
+                        baseCost,
+                        proposal.markupPct ?? 30,
+                        proposal.bdiPct ?? 0
+                      );
+                      const existingIdx = proposal.items.findIndex((it) => it.catalogId === c.id);
+                      if (existingIdx >= 0) {
+                        const next = [...proposal.items];
+                        next[existingIdx] = {
+                          ...next[existingIdx],
+                          qty: next[existingIdx].qty + qtyToAdd,
+                        };
+                        updateField("items", next);
+                        notify(
+                          `${c.description} · quantidade atualizada para ${next[existingIdx].qty} ${c.unit}.`
+                        );
+                      } else {
+                        updateField("items", [
+                          ...proposal.items,
+                          {
+                            id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                            catalogId: c.id,
+                            kind: c.kind === "servico" ? "servico" : "equipamento",
+                            scope: c.segment || c.category || "CFTV IP",
+                            desc: c.description,
+                            spec: c.spec || "",
+                            unit: c.unit || "un",
+                            qty: qtyToAdd,
+                            cost: baseCost,
+                            markupPct: null,
+                            bdiPct: null,
+                            price: salePrice,
+                            imageUrl: c.imageUrl || null,
+                            showImage: true,
+                          },
+                        ]);
+                        notify(
+                          `${qtyToAdd} ${c.unit} de ${c.description} adicionado (custo ${formatReais(baseCost)} → venda ${formatReais(salePrice)}).`
+                        );
+                      }
+                    }}
+                  />
                 ))}
             </div>
           </div>

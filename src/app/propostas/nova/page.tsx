@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { formatBRL, formatReais, calcSalePriceFromCost } from "@/lib/format";
 import { analysisToProposalItems, type CompetitorAnalysisResult } from "@/lib/competitor-analyzer";
+import { matchesQuery } from "@/lib/search";
 import type { ProposalItem } from "@/db/schema";
 
 interface ClientOption {
@@ -38,6 +39,7 @@ interface CatalogOption {
   category: string;
   segment: string;
   brand: string | null;
+  model: string | null;
   description: string;
   spec: string;
   unit: string;
@@ -383,15 +385,10 @@ export default function NovaPropostaPage() {
   const catalogCategories = Array.from(new Set(catalog.map((c) => c.category).filter(Boolean))).sort();
   const filteredCatalog = catalog.filter((c) => {
     if (catalogCatFilter !== "all" && c.category !== catalogCatFilter) return false;
-    if (catalogSearch.trim()) {
-      const q = catalogSearch.toLowerCase();
-      return (
-        c.description.toLowerCase().includes(q) ||
-        c.code.toLowerCase().includes(q) ||
-        (c.brand ?? "").toLowerCase().includes(q)
-      );
-    }
-    return true;
+    return matchesQuery(
+      `${c.description} ${c.code} ${c.brand ?? ""} ${c.model ?? ""} ${c.category} ${c.segment}`,
+      catalogSearch
+    );
   });
 
   async function handleSubmit(e: React.FormEvent) {

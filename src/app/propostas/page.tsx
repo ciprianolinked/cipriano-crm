@@ -11,6 +11,7 @@ import {
   addDays,
   PROPOSAL_TYPES,
 } from "@/lib/format";
+import { matchesQuery } from "@/lib/search";
 
 interface ProposalRow {
   id: string;
@@ -49,15 +50,10 @@ function ProposalsListInner() {
   const active = proposals.filter((p) => !p.archived);
   const filtered = active.filter((p) => {
     if (typeFilter !== "all" && p.type !== typeFilter) return false;
-    if (query.trim()) {
-      const q = query.toLowerCase();
-      return (
-        p.number.toLowerCase().includes(q) ||
-        p.clientName.toLowerCase().includes(q) ||
-        (p.contact ?? "").toLowerCase().includes(q)
-      );
-    }
-    return true;
+    return matchesQuery(
+      `${p.number} ${p.clientName} ${p.contact ?? ""} ${p.type} ${p.items?.map((i) => i.desc).join(" ") ?? ""}`,
+      query
+    );
   });
 
   const totalEmitted = active.reduce((acc, p) => acc + p.totalCents, 0);

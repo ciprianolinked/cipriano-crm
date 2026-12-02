@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Plus, Search, Building2, Edit, Trash2, X, Sparkles } from "lucide-react";
 import { formatBRL } from "@/lib/format";
+import { matchesQuery } from "@/lib/search";
 
 interface ClientItem {
   id: string;
@@ -150,16 +151,12 @@ export default function ClientesPage() {
     if (res.ok) await loadAll();
   }
 
-  const filtered = clients.filter((c) => {
-    if (!query.trim()) return true;
-    const q = query.toLowerCase();
-    return (
-      c.name.toLowerCase().includes(q) ||
-      (c.document ?? "").toLowerCase().includes(q) ||
-      (c.contactName ?? "").toLowerCase().includes(q) ||
-      (c.city ?? "").toLowerCase().includes(q)
-    );
-  });
+  const filtered = clients.filter((c) =>
+    matchesQuery(
+      `${c.name} ${c.company ?? ""} ${c.document ?? ""} ${c.contactName ?? ""} ${c.city ?? ""} ${c.segment ?? ""} ${c.email ?? ""} ${c.phone ?? ""}`,
+      query
+    )
+  );
 
   return (
     <div className="space-y-6">

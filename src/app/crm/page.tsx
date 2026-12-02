@@ -10,6 +10,7 @@ import {
   addDays,
   daysBetween,
 } from "@/lib/format";
+import { matchesQuery } from "@/lib/search";
 
 interface CrmProposal {
   id: string;
@@ -63,14 +64,7 @@ export default function CrmKanbanPage() {
   const now = new Date();
   const filtered = proposals.filter((p) => {
     if (!includeArchived && p.archived) return false;
-    if (query.trim()) {
-      const q = query.toLowerCase();
-      return (
-        p.number.toLowerCase().includes(q) ||
-        p.clientName.toLowerCase().includes(q)
-      );
-    }
-    return true;
+    return matchesQuery(`${p.number} ${p.clientName} ${p.type} ${p.status}`, query);
   });
 
   const openPipelineCents = filtered

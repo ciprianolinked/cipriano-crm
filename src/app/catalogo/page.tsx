@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Plus, Search, Edit, Trash2, X, Upload, Sparkles, Image as ImageIcon } from "lucide-react";
 import { formatBRL } from "@/lib/format";
+import { matchesQuery } from "@/lib/search";
 
 interface CatalogItem {
   id: string;
@@ -344,16 +345,10 @@ export default function CatalogoPage() {
     if (segmentFilter !== "all" && item.segment !== segmentFilter) return false;
     if (categoryFilter !== "all" && item.category !== categoryFilter) return false;
     if (brandFilter !== "all" && (item.brand ?? "") !== brandFilter) return false;
-    if (query.trim()) {
-      const q = query.toLowerCase();
-      return (
-        item.code.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        (item.brand ?? "").toLowerCase().includes(q) ||
-        (item.model ?? "").toLowerCase().includes(q)
-      );
-    }
-    return true;
+    return matchesQuery(
+      `${item.code} ${item.description} ${item.brand ?? ""} ${item.model ?? ""} ${item.category} ${item.segment} ${item.spec ?? ""} ${item.tags?.join(" ") ?? ""}`,
+      query
+    );
   });
 
   return (
