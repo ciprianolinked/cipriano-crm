@@ -1,5 +1,6 @@
 import { ensureBootstrap, getSettings } from "@/lib/data";
 import { SettingsForm } from "@/components/settings/SettingsForm";
+import { GeminiSettings } from "@/components/settings/GeminiSettings";
 import { ResetDataButton } from "@/components/settings/ResetDataButton";
 import { loadDatabasePage } from "@/components/system/load-database-page";
 
@@ -48,6 +49,7 @@ export default async function SettingsPage() {
           }}
         />
 
+        <GeminiSettings />
         <div className="mt-4">
           <ResetDataButton />
         </div>

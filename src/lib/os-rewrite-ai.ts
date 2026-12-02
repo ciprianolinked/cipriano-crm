@@ -1,4 +1,6 @@
 import { normalizeOsText, OS_TEXT_FIELDS, OS_TEXT_LABELS, type OsTexts } from "@/lib/os-rewrite";
+import { getGeminiRuntime } from "@/lib/ai-configuration";
+import { generateWithGemini, GeminiError } from "@/lib/gemini-client";
 
 export class OsRewriteError extends Error {
   constructor(public readonly code: string, message: string, public readonly status = 502) {
@@ -57,9 +59,31 @@ export function validateOsRewrite(payload: unknown, source: OsTexts): OsTexts {
 }
 
 export async function rewriteOsTexts(source: OsTexts, context: { kind: string; status: string }): Promise<OsTexts> {
+  try {
+    const gemini = await getGeminiRuntime();
+    if (gemini) {
+      const result = await generateWithGemini({
+        apiKey: gemini.key,
+        models: gemini.models,
+        system: SYSTEM,
+        prompt: JSON.stringify({ contexto: context, textos_atuais_do_editor: source }),
+        json: true,
+        jsonSchema: schema,
+        maxOutputTokens: 6000,
+      });
+      return validateOsRewrite(JSON.parse(result.text), source);
+    }
+  } catch (error) {
+    if (error instanceof OsRewriteError) throw error;
+    if (error instanceof GeminiError) {
+      const code = error.code === "invalid_key" ? "ai_auth" : error.code === "quota" ? "ai_limit" : error.code === "timeout" ? "ai_timeout" : "ai_unavailable";
+      throw new OsRewriteError(code, `${error.message} Seus textos não foram alterados.`, 503);
+    }
+    throw new OsRewriteError("ai_invalid_response", "Não foi possível validar a resposta da IA. Seus textos foram preservados.");
+  }
   const key = process.env.OPENAI_API_KEY?.trim();
   if (!key) {
-    throw new OsRewriteError("ai_not_configured", "IA não configurada neste ambiente. Configure OPENAI_API_KEY no servidor e publique novamente. Seus textos não foram alterados.", 503);
+    throw new OsRewriteError("ai_not_configured", "IA não configurada. Cadastre e teste a chave Gemini em Identidade > Inteligência artificial. Seus textos não foram alterados.", 503);
   }
   const base = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
   const model = process.env.OPENAI_MODEL || "gpt-4o-mini";

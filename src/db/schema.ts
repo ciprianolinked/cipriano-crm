@@ -217,6 +217,17 @@ export const maintenanceDocumentRevisions = pgTable("maintenance_document_revisi
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+/** Server-only AI configuration. API credentials are encrypted before reaching the database. */
+export const aiConfiguration = pgTable("ai_configuration", {
+  id: text("id").primaryKey().default("default"),
+  geminiEnabled: boolean("gemini_enabled").notNull().default(true),
+  geminiKeyEncrypted: text("gemini_key_encrypted"),
+  geminiModels: jsonb("gemini_models").$type<string[]>().notNull().default([]),
+  lastTestAt: timestamp("last_test_at", { withTimezone: true }),
+  lastTestModel: text("last_test_model"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const appSettings = pgTable("app_settings", {
   id: text("id").primaryKey().default("default"),
   companyName: text("company_name").notNull().default("Cipriano Tech & Security"),

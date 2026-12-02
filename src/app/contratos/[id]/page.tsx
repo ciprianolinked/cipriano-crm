@@ -1,3 +1,4 @@
+import { aiIsAvailable } from "@/lib/ai-configuration";
 import { notFound } from "next/navigation";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -24,7 +25,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
   });
   if (!loaded.ok) return loaded.recovery;
   const { row, observations, settings, revisions, derived } = loaded.data;
-  return <ContractEditor initial={{ ...derived, contractText: row.contractText }} observations={observations} revisions={revisions.map((r) => ({ id: r.id, revision: r.revision, body: r.body, note: r.note, createdAt: r.createdAt.toISOString() }))} aiEnabled={Boolean(process.env.OPENAI_API_KEY)} settings={{
+  return <ContractEditor initial={{ ...derived, contractText: row.contractText }} observations={observations} revisions={revisions.map((r) => ({ id: r.id, revision: r.revision, body: r.body, note: r.note, createdAt: r.createdAt.toISOString() }))} aiEnabled={await aiIsAvailable()} settings={{
         companyName: settings.companyName, legalName: settings.legalName, tagline: settings.tagline,
         director: settings.director, role: settings.role, phone: settings.phone, landline: settings.landline,
         email: settings.email, site: settings.site, address: settings.address, cnpj: settings.cnpj,

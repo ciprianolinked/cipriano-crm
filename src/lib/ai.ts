@@ -142,32 +142,16 @@ export function localSectionDraft(title: string, briefing: Briefing, clientName:
   return `${clientName || "O cliente"} — ${briefing.segment.toLowerCase()} com ${briefing.cameras} câmeras, ${briefing.doors} porta(s) e ${briefing.fenceMeters} m de perímetro.\n\n${body}`;
 }
 
-/** Usa LLM quando houver chave configurada; caso contrário mantém o rascunho local. */
+/** Usa o provedor configurado no servidor; mantém os rascunhos locais quando indisponível. */
 export async function maybePolishWithLLM(input: {
   system: string;
   prompt: string;
+  json?: boolean;
 }): Promise<string | null> {
-  const key = process.env.OPENAI_API_KEY;
-  if (!key) return null;
   try {
-    const base = process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
-    const res = await fetch(`${base}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        model: process.env.OPENAI_MODEL ?? "gpt-4o-mini",
-        temperature: 0.4,
-        messages: [
-          { role: "system", content: input.system },
-          { role: "user", content: input.prompt },
-        ],
-      }),
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    const text = data.choices?.[0]?.message?.content?.trim();
-    return text && text.length > 40 ? text : null;
+    const { generateAiText } = await import("@/lib/ai-provider");
+    const result = await generateAiText(input);
+    return result.text || null;
   } catch {
     return null;
   }

@@ -6,6 +6,7 @@ import { getSettings } from "@/lib/data";
 import { makeContractDraft, proposalSnapshot, suggestedMonthlyValue, type ContractKind } from "@/lib/contract-draft";
 import { getMaintenancePlan, isMaintenanceProposal } from "@/lib/proposal/maintenance-plan";
 import { maybePolishWithLLM } from "@/lib/ai";
+import { aiIsAvailable } from "@/lib/ai-configuration";
 import { addMonths } from "@/lib/maintenance";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +35,7 @@ export async function POST(request: Request) {
   const draft = makeContractDraft({ proposal, client, settings, monthlyCents: Math.round(monthlyValue * 100), startDate, indexName, description, contractKind: kind });
   let contractText = draft;
   let generationSource = "modelo";
-  if (body.useAi !== false && process.env.OPENAI_API_KEY) {
+  if (body.useAi !== false && await aiIsAvailable()) {
     const ai = await maybePolishWithLLM({ system: "Você é assistente de redação de minutas contratuais brasileiras. Redija com rigor e clareza, sem afirmar ser advogado, sem inventar dados, serviços, prazos ou garantias. Preserve as partes, números, campos pendentes, modalidade e condições da minuta. Retorne somente o texto integral do contrato, com assinaturas. A minuta precisa ser revisada por advogado antes da assinatura.", prompt: `Modalidade: ${maintenance ? "manutenção mensal" : "fornecimento e/ou serviços avulsos, sem mensalidade automática"}. Proposta ${proposal.number}, revisão ${proposal.revision}. Preserve os valores e todas as condições da minuta. Não acrescente compromissos não confirmados.\n\nMINUTA:\n${draft}` });
     if (ai) { contractText = ai; generationSource = "ia"; }
   }

@@ -45,7 +45,7 @@ export async function POST(request: Request, { params }: Context) {
   });
   if (!polished) {
     return NextResponse.json(
-      { error: "IA generativa indisponível no momento (sem OPENAI_API_KEY no servidor). O texto atual foi preservado." },
+      { error: "IA generativa indisponível no momento (configure e teste o Gemini em Identidade). O texto atual foi preservado." },
       { status: 503 },
     );
   }
