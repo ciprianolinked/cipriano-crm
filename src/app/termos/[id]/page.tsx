@@ -1,4 +1,3 @@
-import { aiIsAvailable } from "@/lib/ai-configuration";
 import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -69,7 +68,7 @@ export default async function TermoPage({ params }: { params: Promise<{ id: stri
         crea: settings.crea,
         hours: settings.hours,
       }}
-      aiEnabled={await aiIsAvailable()}
+      aiEnabled={Boolean(process.env.OPENAI_API_KEY)}
     />
   );
 }

@@ -1,4 +1,3 @@
-import { aiIsAvailable } from "@/lib/ai-configuration";
 import { ensureBootstrap, listCatalog, listClients } from "@/lib/data";
 import { NewProposalWizard } from "@/components/proposal/NewProposalWizard";
 import { loadDatabasePage } from "@/components/system/load-database-page";
@@ -27,7 +26,7 @@ export default async function NewProposalPage() {
       </header>
       <div className="mt-4">
         <NewProposalWizard
-          aiEnabled={await aiIsAvailable()}
+          aiEnabled={Boolean(process.env.OPENAI_API_KEY)}
           clients={clients.map((c) => ({
             id: c.id,
             name: c.name,

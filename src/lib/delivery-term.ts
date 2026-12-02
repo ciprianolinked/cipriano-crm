@@ -139,7 +139,7 @@ export function buildDeliveryTermDraft(
 const BLOCK_MARK = "@@@BLOCO@@@";
 
 /**
- * Refina a redação com a IA do servidor (quando um provedor de IA está configurado).
+ * Refina a redação com a IA do servidor (quando OPENAI_API_KEY existe).
  * Preserva números, quantidades e escopo; retorna null se indisponível.
  */
 export async function polishDeliveryTermWithAI(

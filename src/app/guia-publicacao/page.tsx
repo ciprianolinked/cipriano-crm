@@ -47,7 +47,7 @@ const steps = [
       "Salve a variável e faça um NOVO deployment em Deployments → menu do deployment → Redeploy. Se a opção estiver disponível, desmarque o reuso do build cache. Alterar a variável não corrige o deployment antigo.",
       "Quando o novo deployment estiver ativo, abra a URL de produção e /api/health. O JSON deve mostrar ok: true e code: ready. Um deploy verde, sozinho, não comprova que o banco foi conectado.",
     ],
-    code: `# Nome da variável (servidor, nunca pública)\nDATABASE_URL\n\n# Valor: cole a string real copiada do Neon\n# Ambiente: Production\n\n# Opcional: chave Gemini pode ser cadastrada em Identidade após o deploy\nGEMINI_API_KEY\n# Recomendado para criptografar a chave salva (mínimo 32 caracteres, estável)\nAI_ENCRYPTION_KEY\n# Opcional: senha para proteger as configurações de IA\nAI_SETTINGS_TOKEN\n# Provedor legado, somente se necessário\nOPENAI_API_KEY`,
+    code: `# Nome da variável (servidor, nunca pública)\nDATABASE_URL\n\n# Valor: cole a string real copiada do Neon\n# Ambiente: Production\n\n# Opcional, para recursos de IA\nOPENAI_API_KEY`,
     links: [{ label: "Variáveis de ambiente", href: "https://vercel.com/docs/environment-variables/managing-environment-variables" }, { label: "Importar projeto", href: "https://vercel.com/docs/getting-started-with-vercel/import" }],
   },
   {

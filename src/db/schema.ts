@@ -217,17 +217,6 @@ export const maintenanceDocumentRevisions = pgTable("maintenance_document_revisi
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
-/** Server-only AI configuration. API credentials are encrypted before reaching the database. */
-export const aiConfiguration = pgTable("ai_configuration", {
-  id: text("id").primaryKey().default("default"),
-  geminiEnabled: boolean("gemini_enabled").notNull().default(true),
-  geminiKeyEncrypted: text("gemini_key_encrypted"),
-  geminiModels: jsonb("gemini_models").$type<string[]>().notNull().default([]),
-  lastTestAt: timestamp("last_test_at", { withTimezone: true }),
-  lastTestModel: text("last_test_model"),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
-
 export const appSettings = pgTable("app_settings", {
   id: text("id").primaryKey().default("default"),
   companyName: text("company_name").notNull().default("Cipriano Tech & Security"),
@@ -252,6 +241,14 @@ export const appSettings = pgTable("app_settings", {
   defaultDeliveryTime: text("default_delivery_time").notNull().default("12 dias úteis após aceite e liberação da obra"),
   defaultWarranty: text("default_warranty").notNull().default("24 meses equipamentos · 12 meses mão de obra"),
   proposalCounter: integer("proposal_counter").notNull().default(0),
+  /** Google AI Studio / Gemini API key (stored server-side, never shipped to the browser). */
+  geminiApiKey: text("gemini_api_key"),
+  /** Ordered fallback chain of Gemini model ids (JSON array). */
+  geminiModels: jsonb("gemini_models").$type<string[]>().notNull().default(["gemini-2.5-flash","gemini-2.5-pro","gemini-2.0-flash","gemini-2.5-flash-lite","gemini-1.5-flash"]),
+  /** Optional OpenAI-compatible fallback (any provider/relé, e.g. proxy gateways). */
+  openaiApiKey: text("openai_api_key"),
+  openaiBaseUrl: text("openai_base_url"),
+  openaiModel: text("openai_model"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

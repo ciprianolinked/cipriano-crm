@@ -279,17 +279,6 @@ CREATE TABLE IF NOT EXISTS public.service_orders (
 
 CREATE INDEX IF NOT EXISTS service_orders_status_idx ON public.service_orders (status, scheduled_at);
 
--- Gemini: a chave é criptografada pela aplicação antes de ser armazenada.
-CREATE TABLE IF NOT EXISTS public.ai_configuration (
-  id text PRIMARY KEY DEFAULT 'default' NOT NULL,
-  gemini_enabled boolean DEFAULT true NOT NULL,
-  gemini_key_encrypted text,
-  gemini_models jsonb DEFAULT '[]'::jsonb NOT NULL,
-  last_test_at timestamptz,
-  last_test_model text,
-  updated_at timestamptz DEFAULT now() NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS public.app_settings (
   id text PRIMARY KEY DEFAULT 'default' NOT NULL,
   company_name text DEFAULT 'Cipriano Tech & Security' NOT NULL,
@@ -310,8 +299,20 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
   default_delivery_time text DEFAULT '12 dias úteis após aceite e liberação da obra' NOT NULL,
   default_warranty text DEFAULT '24 meses equipamentos · 12 meses mão de obra' NOT NULL,
   proposal_counter integer DEFAULT 0 NOT NULL,
+  gemini_api_key text,
+  gemini_models jsonb DEFAULT '["gemini-2.5-flash","gemini-2.5-pro","gemini-2.0-flash","gemini-2.5-flash-lite","gemini-1.5-flash"]'::jsonb,
+  openai_api_key text,
+  openai_base_url text,
+  openai_model text,
   updated_at timestamptz DEFAULT now() NOT NULL
 );
+
+-- Configuração de IA (Google AI Studio / Gemini) e fallback OpenAI-compatível.
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS gemini_api_key text;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS gemini_models jsonb DEFAULT '["gemini-2.5-flash","gemini-2.5-pro","gemini-2.0-flash","gemini-2.5-flash-lite","gemini-1.5-flash"]'::jsonb;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS openai_api_key text;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS openai_base_url text;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS openai_model text;
 
 -- Metadados opcionais de ERP para itens já existentes (sem sobrescrever valores preenchidos).
 ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS code text;
@@ -418,7 +419,7 @@ WHERE p.items::text ~* '(monitoramento.*noc|noc\s*24|monitoramento\s*24)';
 
 COMMIT;
 
--- Confirmação: o resultado deve ser 16 no database selecionado.
+-- Confirmação: o resultado deve ser 15 no database selecionado.
 SELECT count(*) AS tabelas_do_aplicativo, current_database() AS database_atual
 FROM pg_tables
 WHERE schemaname = 'public'
@@ -427,5 +428,5 @@ WHERE schemaname = 'public'
     'catalog_price_revisions', 'maintenance_contracts',
     'maintenance_readjusts', 'maintenance_document_revisions',
     'ipca_history', 'economic_index_values', 'reference_files',
-    'delivery_terms', 'service_orders', 'proposal_images', 'app_settings', 'ai_configuration'
+    'delivery_terms', 'service_orders', 'proposal_images', 'app_settings'
   );

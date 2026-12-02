@@ -1,4 +1,3 @@
-import { aiIsAvailable } from "@/lib/ai-configuration";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { desc, eq } from "drizzle-orm";
@@ -62,7 +61,7 @@ export default async function ProposalTermoPage({ params }: { params: Promise<{ 
           <li>✓ Assinaturas do técnico e do recebedor + PDF A4 no timbrado</li>
         </ul>
         <div className="mt-4 flex flex-wrap gap-2">
-          <GenerateTermButton proposalId={proposal.id} aiEnabled={await aiIsAvailable()} />
+          <GenerateTermButton proposalId={proposal.id} aiEnabled={Boolean(process.env.OPENAI_API_KEY)} />
           <Link href={`/propostas/${proposal.id}`} className="btn">
             Voltar à proposta
           </Link>

@@ -1,4 +1,10 @@
 import type { Briefing, ProposalItem, ProposalSection, ProposalType } from "@/lib/proposal/types";
+import { getSettings } from "@/lib/data";
+import {
+  callAiWithRotation,
+  RECOMMENDED_GEMINI_MODELS,
+  type AiModelRotation,
+} from "@/lib/ai-providers";
 
 const normalized = (value: string) =>
   value
@@ -142,17 +148,74 @@ export function localSectionDraft(title: string, briefing: Briefing, clientName:
   return `${clientName || "O cliente"} — ${briefing.segment.toLowerCase()} com ${briefing.cameras} câmeras, ${briefing.doors} porta(s) e ${briefing.fenceMeters} m de perímetro.\n\n${body}`;
 }
 
-/** Usa o provedor configurado no servidor; mantém os rascunhos locais quando indisponível. */
+/**
+ * Usa LLM quando houver chave configurada; caso contrário mantém o rascunho local.
+ * Ordem de fallback: Google AI Studio (Gemini API) com rotação de modelos gratuitos,
+ * depois fallback OpenAI-compatível opcional, depois variáveis de ambiente legadas.
+ */
 export async function maybePolishWithLLM(input: {
   system: string;
   prompt: string;
-  json?: boolean;
 }): Promise<string | null> {
+  const rotation = await loadAiRotation();
+  if (!rotation.geminiKey && !rotation.openaiKey) return null;
   try {
-    const { generateAiText } = await import("@/lib/ai-provider");
-    const result = await generateAiText(input);
-    return result.text || null;
+    const result = await callAiWithRotation(rotation, input);
+    return result.text;
   } catch {
     return null;
   }
 }
+
+/** Load Google AI Studio (Gemini) + optional OpenAI-compatible settings from app_settings, with env fallbacks. */
+async function loadAiRotation(): Promise<AiModelRotation> {
+  const fallbackModels = RECOMMENDED_GEMINI_MODELS.map((m) => ({
+    provider: m.provider,
+    model: m.model,
+    label: m.label,
+    note: m.note,
+  }));
+
+  let settings: {
+    geminiApiKey: string | null;
+    geminiModels: string[] | null;
+    openaiApiKey: string | null;
+    openaiBaseUrl: string | null;
+    openaiModel: string | null;
+  } | null = null;
+  try {
+    const row = await getSettings();
+    settings = {
+      geminiApiKey: row.geminiApiKey ?? null,
+      geminiModels: row.geminiModels ?? null,
+      openaiApiKey: row.openaiApiKey ?? null,
+      openaiBaseUrl: row.openaiBaseUrl ?? null,
+      openaiModel: row.openaiModel ?? null,
+    };
+  } catch {
+    // Em falha de leitura, mantém só envs para não travar o front.
+  }
+
+  const geminiKey = settings?.geminiApiKey?.trim() || process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || null;
+  const openaiKey = settings?.openaiApiKey?.trim() || process.env.OPENAI_API_KEY || null;
+
+  const configuredModels = (settings?.geminiModels ?? [])
+    .map((m) => String(m ?? "").trim())
+    .filter(Boolean)
+    .map((model) => ({
+      provider: "gemini" as const,
+      model,
+      label: model,
+      note: "Modelo Google AI Studio configurado na Identidade",
+    }));
+  const models = configuredModels.length ? configuredModels : fallbackModels;
+
+  return {
+    models,
+    geminiKey,
+    openaiKey,
+    openaiBaseUrl: settings?.openaiBaseUrl?.trim() || process.env.OPENAI_BASE_URL || null,
+    openaiModel: settings?.openaiModel?.trim() || process.env.OPENAI_MODEL || null,
+  };
+}
+

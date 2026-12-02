@@ -1,6 +1,6 @@
 import { ensureBootstrap, getSettings } from "@/lib/data";
 import { SettingsForm } from "@/components/settings/SettingsForm";
-import { GeminiSettings } from "@/components/settings/GeminiSettings";
+import { AiSettingsPanel } from "@/components/settings/AiSettingsPanel";
 import { ResetDataButton } from "@/components/settings/ResetDataButton";
 import { loadDatabasePage } from "@/components/system/load-database-page";
 
@@ -49,7 +49,29 @@ export default async function SettingsPage() {
           }}
         />
 
-        <GeminiSettings />
+        <div className="mt-6">
+          <div className="mb-3">
+            <div className="label-mono text-signal">Inteligência artificial</div>
+            <h2 className="mt-1 font-display text-[17px] font-semibold text-white">
+              Google AI Studio · chave de API e modelos com fallback automático
+            </h2>
+            <p className="mt-1 max-w-2xl text-[12px] leading-relaxed text-steel">
+              Configure a <b className="text-silver">Gemini API key</b> do Google AI Studio para ativar o preenchimento por
+              IA de catálogo, redação de propostas e documentos. Se um modelo estiver com alta demanda, o próximo da
+              cadeia é usado automaticamente.
+            </p>
+          </div>
+          <AiSettingsPanel
+            initial={{
+              geminiApiKey: settings.geminiApiKey ?? "",
+              geminiModels: settings.geminiModels ?? [],
+              openaiApiKey: settings.openaiApiKey ?? "",
+              openaiBaseUrl: settings.openaiBaseUrl ?? "",
+              openaiModel: settings.openaiModel ?? "",
+            }}
+          />
+        </div>
+
         <div className="mt-4">
           <ResetDataButton />
         </div>

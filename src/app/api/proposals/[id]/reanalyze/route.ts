@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { proposals, proposalImages } from "@/db/schema";
-import { generateAiText } from "@/lib/ai-provider";
-import { GeminiError } from "@/lib/gemini-client";
+import { maybePolishWithLLM } from "@/lib/ai";
 import { calcTotals } from "@/lib/proposal/catalog";
 import {
   buildBudgetSnapshot,
@@ -59,27 +58,24 @@ export async function POST(request: Request, { params }: Context) {
     .filter((image) => image.includeInPdf && image.caption.trim())
     .map((image) => `${image.scope}: ${image.caption}`);
 
-  let result;
-  try {
-    result = await generateAiText({
-      system: reanalysisSystemPrompt(),
-      json: true,
-      prompt: reanalysisUserPrompt({
-        clientName: String(body.clientName ?? "").slice(0, 200),
-        site: String(body.site ?? "").slice(0, 200),
-        kicker: String(body.kicker ?? "Proposta comercial").slice(0, 120),
-        budget: budget as BudgetSnapshot,
-        sections: source,
-        imageCaptions: captions.slice(0, 20),
-      }),
-    });
-  } catch (error) {
-    return json({ error: error instanceof GeminiError ? `${error.message} Nenhum texto foi alterado.` : "IA indisponível. Nenhum texto foi alterado." }, 503);
+  const result = await maybePolishWithLLM({
+    system: reanalysisSystemPrompt(),
+    prompt: reanalysisUserPrompt({
+      clientName: String(body.clientName ?? "").slice(0, 200),
+      site: String(body.site ?? "").slice(0, 200),
+      kicker: String(body.kicker ?? "Proposta comercial").slice(0, 120),
+      budget: budget as BudgetSnapshot,
+      sections: source,
+      imageCaptions: captions.slice(0, 20),
+    }),
+  });
+  if (!result) {
+    return json({ error: "IA generativa indisponível no momento. Configure OPENAI_API_KEY no servidor. Nenhum texto foi alterado." }, 503);
   }
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(result.text);
+    parsed = JSON.parse(result);
   } catch {
     return json({ error: "A IA retornou um formato inválido. Nenhum texto foi alterado; tente novamente." }, 503);
   }
@@ -88,8 +84,7 @@ export async function POST(request: Request, { params }: Context) {
     return json({
       blocks: validated.sections,
       changed: validated.changed,
-      source: result.provider,
-      model: result.model,
+      source: "llm",
       message: validated.changed.length
         ? `Escopo reanalisado com os valores atuais: ${validated.changed.join(", ")}. Revise e salve a proposta.`
         : "A IA confirmou que os textos já estão coerentes com os itens e valores atuais. Nada foi alterado.",
