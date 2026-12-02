@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { beginNavigation } from "@/lib/realtime-sync";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CheckCircle2, FileDown, LoaderCircle, Plus, Printer, Sparkles, Trash2 } from "lucide-react";
@@ -102,7 +103,7 @@ export function DeliveryTermEditor({
         method: "POST",
         body: JSON.stringify({ proposalId: term.proposalId }),
       });
-      router.push(`/termos/${data.term.id}`);
+      beginNavigation(); router.push(`/termos/${data.term.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao criar novo termo.");
       setSaving(false);
@@ -113,7 +114,7 @@ export function DeliveryTermEditor({
     if (!window.confirm(`Excluir o termo ${term.termNumber}? A proposta de origem será preservada.`)) return;
     try {
       await fetchJson(`/api/delivery-terms/${term.id}`, { method: "DELETE" });
-      router.push(term.proposalId ? `/propostas/${term.proposalId}` : "/termos");
+      beginNavigation(); router.push(term.proposalId ? `/propostas/${term.proposalId}` : "/termos");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao excluir.");
     }

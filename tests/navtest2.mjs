@@ -1,0 +1,22 @@
+import { chromium } from "@playwright/test";
+const base = "http://127.0.0.1:3000";
+const browser = await chromium.launch();
+const page = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
+const logs = [];
+page.on("console", (m) => logs.push(`console.${m.type()}: ${m.text()}`));
+page.on("pageerror", (e) => logs.push("pageerror: " + e.message));
+page.on("request", (r) => {
+  const u = r.url();
+  if (u.includes("/propostas/") || u.includes("/api/proposals")) logs.push(`REQ ${r.method()} ${u.slice(0,120)} rsc=${r.headers()["rsc"] ?? "no"}`);
+});
+page.on("response", (r) => logs.push(`RES ${r.status()} ${r.url().slice(0,110)}`));
+await page.goto(`${base}/propostas/nova`, { waitUntil: "domcontentloaded" });
+await page.getByPlaceholder("Nome do cliente").fill("Nav Test");
+await page.getByRole("button", { name: "Elaborar proposta" }).click();
+await page.waitForSelector("text=Salvar e abrir no editor completo", { timeout: 25000 });
+logs.push("--- CLICK ---");
+await page.getByRole("button", { name: "Salvar e abrir no editor completo" }).click();
+await page.waitForTimeout(6000);
+logs.push("URL AFTER: " + page.url());
+console.log(logs.join("\n"));
+await browser.close();

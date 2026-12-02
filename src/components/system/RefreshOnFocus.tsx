@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
-import { subscribeSync } from "@/lib/realtime-sync";
+import { isNavigationLocked, subscribeSync } from "@/lib/realtime-sync";
 
 /**
  * Sincroniza dados renderizados no servidor sem recarregar a página:
@@ -15,6 +15,8 @@ export function RefreshOnFocus({ minIntervalMs = 8_000 }: { minIntervalMs?: numb
 
   useEffect(() => {
     const trigger = (force = false) => {
+      // Nunca interromper um router.push em voo: isso aborta a navegação no App Router.
+      if (isNavigationLocked()) return;
       const now = Date.now();
       if (!force && now - last.current < minIntervalMs) return;
       last.current = now;

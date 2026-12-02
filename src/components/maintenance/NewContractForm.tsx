@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { beginNavigation } from "@/lib/realtime-sync";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowRight, Check, FileCheck2, FileText, Scale, Sparkles, Wrench } from "lucide-react";
@@ -51,7 +52,7 @@ export function NewContractForm({ proposals, initialProposalId, comparison, aiEn
       const res = await fetch("/api/contracts/from-proposal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposalId: selected.id, contractKind: kind, clientOptIn, monthlyValue: maintenance && monthly.trim() ? amount : 0, title: title || `${maintenance ? "Manutenção mensal" : "Contrato da proposta"} — ${selected.clientName}`, description, startDate: date, indexName: indexName === "OUTRO" ? customIndex : indexName, useAi }) });
       const data = await res.json() as { error?: string; contract?: { id: string } };
       if (!res.ok || !data.contract) throw new Error(data.error ?? "Não foi possível criar a minuta.");
-      router.push(`/contratos/${data.contract.id}`);
+      beginNavigation(); router.push(`/contratos/${data.contract.id}`);
     } catch (err) { setError(err instanceof Error ? err.message : "Falha ao criar contrato."); }
     finally { setBusy(false); }
   }

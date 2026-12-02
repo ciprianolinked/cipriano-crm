@@ -27,7 +27,12 @@ function getChannel(): BroadcastChannel | null {
 export function broadcastSync(topic: SyncTopic = "all") {
   if (typeof window === "undefined") return;
   const payload: SyncPayload = { topic, at: Date.now() };
-  window.dispatchEvent(new CustomEvent<SyncPayload>(EVENT_NAME, { detail: payload }));
+  // Um assinante com erro nunca deve quebrar quem chamou o broadcast.
+  try {
+    window.dispatchEvent(new CustomEvent<SyncPayload>(EVENT_NAME, { detail: payload }));
+  } catch {
+    /* ignore */
+  }
   const channel = getChannel();
   if (channel) {
     try {
@@ -41,6 +46,29 @@ export function broadcastSync(topic: SyncTopic = "all") {
   } catch {
     // Private mode / quota: BroadcastChannel and CustomEvent already covered local sync.
   }
+}
+
+/**
+ * Dispara o broadcast *depois* de uma navegação iniciar, para que o
+ * `router.refresh()` disparado pelo sync não cancele o `router.push` em voo.
+ */
+export function broadcastAfterNavigation(topic: SyncTopic = "all", delayMs = 250) {
+  setTimeout(() => broadcastSync(topic), delayMs);
+}
+
+/**
+ * Trava de navegação: enquanto ativa, o `router.refresh()` do sync é ignorado.
+ * No App Router um refresh em voo **cancela** o `router.push` pendente, deixando o
+ * usuário parado na tela — por isso o push precisa de uma janela sem refresh.
+ */
+let navLockUntil = 0;
+
+export function beginNavigation(windowMs = 3500) {
+  navLockUntil = Date.now() + windowMs;
+}
+
+export function isNavigationLocked() {
+  return Date.now() < navLockUntil;
 }
 
 /** Escuta atualizações em tempo real para um ou mais tópicos. */

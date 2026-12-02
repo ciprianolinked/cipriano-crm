@@ -44,11 +44,47 @@ export type AnalysisContext = {
   validityDays: number;
 };
 
+export type CatalogMatchChoice = {
+  id: string;
+  description: string;
+  code: string | null;
+  priceCents: number;
+  brand: string | null;
+  model: string | null;
+};
+
+export type CatalogMatch = {
+  itemId: string;
+  itemDescription: string;
+  itemQty: number;
+  itemUnit: string;
+  itemUnitPrice: number;
+  itemLineTotal: number;
+  itemScope: string;
+  status: "found" | "similar" | "missing";
+  candidateId: string | null;
+  candidateDescription: string | null;
+  candidateCode: string | null;
+  candidatePriceCents: number;
+  similarity: number;
+  choices: CatalogMatchChoice[];
+};
+
+export type CatalogMatchSummary = {
+  found: CatalogMatch[];
+  similar: CatalogMatch[];
+  missing: CatalogMatch[];
+  coveredPct: number;
+};
+
 export type AnalysisResponse = {
   analysis: CompetitorAnalysis;
   draft: ProposalDraft;
   totals: Totals;
   insights: Insight[];
+  catalogMatches?: CatalogMatch[];
+  catalogSummary?: CatalogMatchSummary;
+  mode?: "proposta" | "carta";
   aiNote: string;
 };
 
@@ -70,6 +106,9 @@ export function ReferencePanel({
 }) {
   const [files, setFiles] = useState<ReferenceFile[]>([]);
   const [analysis, setAnalysis] = useState<CompetitorAnalysis | null>(null);
+  const [catalogMatches, setCatalogMatches] = useState<CatalogMatch[]>([]);
+  const [catalogSummary, setCatalogSummary] = useState<CatalogMatchSummary | null>(null);
+  const [mode, setMode] = useState<"proposta" | "carta">("proposta");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -116,6 +155,8 @@ export function ReferencePanel({
     setError("");
     setFlash("");
     setAnalysis(null);
+    setCatalogMatches([]);
+    setCatalogSummary(null);
     let uploaded = 0;
     let failed = "";
 
@@ -169,9 +210,11 @@ export function ReferencePanel({
     try {
       const result = await fetchJson<AnalysisResponse>("/api/references/analyze", {
         method: "POST",
-        body: JSON.stringify(context),
+        body: JSON.stringify({ ...context, mode }),
       });
       setAnalysis(result.analysis);
+      setCatalogMatches(result.catalogMatches ?? []);
+      setCatalogSummary(result.catalogSummary ?? null);
       onAnalysisReady(result);
       setFlash(
         `${result.analysis.items.length} itens lidos em ${result.analysis.scopes.length} escopo(s). ` +
@@ -257,6 +300,17 @@ export function ReferencePanel({
             e monta uma proposta com <b className="text-silver">valores igualados</b> — nunca com preço menor automático.
             Você ajusta os preços no editor depois de salvar.
           </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="chip shrink-0">{mode === "carta" ? "Carta convite" : "Proposta de concorrente"}</span>
+          <button
+            type="button"
+            className="btn px-2.5 py-1 text-[10.5px]"
+            onClick={() => setMode((m) => (m === "carta" ? "proposta" : "carta"))}
+            title="Alterna entre proposta de concorrente e carta convite"
+          >
+            {mode === "carta" ? "Modo carta convite" : "Modo proposta"}
+          </button>
         </div>
         <span className={`chip shrink-0 ${remaining === 0 ? "!border-amber/50 !text-amber" : "!border-signal/40 !text-signal"}`}>
           {files.length} / {maxFiles} enviados

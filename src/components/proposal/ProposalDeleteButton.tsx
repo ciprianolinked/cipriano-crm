@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { beginNavigation } from "@/lib/realtime-sync";
 import { useRouter } from "next/navigation";
 import { LoaderCircle, Trash2 } from "lucide-react";
 import { broadcastSync } from "@/lib/realtime-sync";
@@ -21,7 +22,7 @@ export function ProposalDeleteButton({ id, number, revisionCount = 1, compact = 
       const data = await res.json() as { error?: string; deletedCount?: number };
       if (!res.ok) throw new Error(data.error || "Não foi possível excluir a proposta.");
       broadcastSync("proposals");
-      router.push("/propostas");
+      beginNavigation(); router.push("/propostas");
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao excluir. Tente novamente.");

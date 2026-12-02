@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { beginNavigation } from "@/lib/realtime-sync";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { brl, fmtDate, fmtDateTime } from "@/lib/brand";
@@ -27,7 +28,7 @@ import { broadcastSync, extractClipboardImages, extractDroppedImages } from "@/l
 import { LoaderCircle, Plus, RefreshCw, Undo2 } from "lucide-react";
 import { CatalogPicker } from "@/components/proposal/CatalogPicker";
 import { ProposalImages, type ProposalImage } from "@/components/proposal/ProposalImages";
-import { catalogToItem, finalizeItems, internalMarginCents, isIndirectItem, pricingFrom, setItemPrice } from "@/lib/proposal/pricing";
+import { catalogToItem, finalizeItems, internalMarginCents, isIndirectItem, itemMarkupPct, mergeCatalogItem, pricingFrom, setItemMarkup, setItemPrice } from "@/lib/proposal/pricing";
 import { ProposalDocument, type DocData, type DocEdit, type DocSettings } from "@/components/proposal/ProposalDocument";
 import { PrintActions } from "@/components/proposal/PrintActions";
 import { ProposalDeleteButton } from "@/components/proposal/ProposalDeleteButton";
@@ -388,7 +389,10 @@ export function ProposalEditor({
   ) {
     updateWith((prev) => ({
       items: finalizeItems(
-        [...prev.items, ...entries.map(({ entry, qty, options }) => catalogToItem(entry, qty, options))],
+        entries.reduce<ProposalItem[]>(
+          (acc, { entry, qty, options }) => mergeCatalogItem(acc, catalogToItem(entry, qty, options), options),
+          prev.items,
+        ),
         pricingFrom(prev.briefing),
       ),
     }));
@@ -656,7 +660,7 @@ export function ProposalEditor({
     setSaving(true);
     const res = await fetch(`/api/proposals/${proposal.id}/duplicate`, { method: "POST" });
     const data = (await res.json()) as { proposal?: { id: string } };
-    if (data.proposal) router.push(`/propostas/${data.proposal.id}`);
+    if (data.proposal) { beginNavigation(); router.push(`/propostas/${data.proposal.id}`); }
     setSaving(false);
   }
 
@@ -675,7 +679,7 @@ export function ProposalEditor({
       });
       const data = (await res.json()) as { proposal?: { id: string }; error?: string };
       if (!res.ok || !data.proposal) throw new Error(data.error || "Não foi possível criar uma revisão.");
-      router.push(`/propostas/${data.proposal.id}`);
+      beginNavigation(); router.push(`/propostas/${data.proposal.id}`);
       router.refresh();
     } catch (err) {
       setSavedAt(err instanceof Error ? err.message : "Falha ao criar revisão");
@@ -688,7 +692,7 @@ export function ProposalEditor({
     const archived = !proposal.archived;
     update({ archived });
     await save({ archived });
-    router.push("/propostas");
+    beginNavigation(); router.push("/propostas");
   }
 
   const stage = STAGES.find((s) => s.id === proposal.status) ?? STAGES[0];
@@ -1341,6 +1345,34 @@ export function ProposalEditor({
                           onChange={(e) => patchItem(item.id, { price: Number(e.target.value) })}
                           placeholder="preço"
                         />
+                      </div>
+                      <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                        <label className="block">
+                          <span className="text-[9px] text-steel">Markup / BDI (%) — serviços inclusive</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            className="field text-[11px]"
+                            value={itemMarkupPct(item, pricingFrom(proposal.briefing))}
+                            onChange={(e) => patchItem(item.id, setItemMarkup(item, Number(e.target.value)))}
+                            placeholder="0%"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[9px] text-steel">Custo base (R$)</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            className="field text-[11px]"
+                            value={item.basePrice ?? item.price}
+                            onChange={(e) => {
+                              const base = Number(e.target.value) || 0;
+                              const pct = itemMarkupPct(item, pricingFrom(proposal.briefing));
+                              patchItem(item.id, { basePrice: base, price: Math.round(base * (1 + pct / 100) * 100) / 100 });
+                            }}
+                            placeholder="custo"
+                          />
+                        </label>
                       </div>
                       <div className="mt-1 text-right font-mono text-[10.5px] text-signal">
                         {brl(item.qty * item.price)}

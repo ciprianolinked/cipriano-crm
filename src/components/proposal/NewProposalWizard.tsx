@@ -23,8 +23,8 @@ import { ReferencePanel, type AnalysisContext, type AnalysisResponse } from "@/c
 import { fetchJson } from "@/lib/api-client";
 import { useLiveList } from "@/lib/use-live-list";
 import { CatalogPicker } from "@/components/proposal/CatalogPicker";
-import { catalogToItem } from "@/lib/proposal/pricing";
-import { broadcastSync, extractClipboardImages, extractDroppedImages } from "@/lib/realtime-sync";
+import { catalogToItem, mergeCatalogItem } from "@/lib/proposal/pricing";
+import { beginNavigation, broadcastAfterNavigation, extractClipboardImages, extractDroppedImages } from "@/lib/realtime-sync";
 import { comodatoSummary, defaultComodato, DEFAULT_COMODATO_TERM } from "@/lib/proposal/comodato";
 import { MAX_INSTALLMENTS, DEFAULT_INSTALLMENTS, DEFAULT_ENTRY_PCT, clampEntryPct, clampInstallments } from "@/lib/proposal/value-block";
 import type { CompetitorAnalysis } from "@/lib/references-analysis";
@@ -112,7 +112,7 @@ export function NewProposalWizard({
   const [polish, setPolish] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<boolean | "opening">(false);
   const [error, setError] = useState("");
   const [analysis, setAnalysis] = useState<CompetitorAnalysis | null>(null);
   const [source, setSource] = useState<"briefing" | "matched">("briefing");
@@ -289,11 +289,22 @@ export function NewProposalWizard({
         form.append("includeInPdf", "true");
         await fetch(`/api/proposals/${data.proposal.id}/images`, { method: "POST", body: form }).catch(() => undefined);
       }
-      broadcastSync("proposals");
-      router.push(wantsContract ? `/contratos/novo?proposta=${data.proposal.id}` : `/propostas/${data.proposal.id}`);
+      const target = wantsContract
+        ? `/contratos/novo?proposta=${data.proposal.id}`
+        : `/propostas/${data.proposal.id}`;
+      // Trava a janela de navegação: um refresh concorrente abortaria este push no App Router.
+      beginNavigation(6000);
+      setSaving("opening");
+      router.push(target);
+      broadcastAfterNavigation("proposals", 1500);
+      // Rede de segurança: se o App Router não confirmar a rota em 1s, navega de forma dura.
+      window.setTimeout(() => {
+        if (!window.location.pathname.startsWith(target)) {
+          window.location.assign(target);
+        }
+      }, 1000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao salvar.");
-    } finally {
       setSaving(false);
     }
   }
@@ -495,7 +506,7 @@ export function NewProposalWizard({
                 onClose={() => setPickerOpen(false)}
                 entries={catalog}
                 onAdd={(entry, qty, options) => {
-                  setSelectedCatalogItems((prev) => [...prev, catalogToItem(entry, qty, options)]);
+                  setSelectedCatalogItems((prev) => mergeCatalogItem(prev, catalogToItem(entry, qty, options), options));
                   invalidate();
                 }}
               />
@@ -710,7 +721,7 @@ export function NewProposalWizard({
         ) : null}
 
         <div className="flex gap-2">
-          <button type="button" className="btn btn-primary px-5 py-3" disabled={loading || saving} onClick={generate}>
+          <button type="button" className="btn btn-primary px-5 py-3" disabled={loading || Boolean(saving)} onClick={generate}>
             {loading ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={15} />}
             {loading ? "Elaborando…" : preview ? "Gerar novamente" : "Elaborar proposta"}
           </button>
@@ -784,9 +795,9 @@ export function NewProposalWizard({
                 </div>
 
                 <div className="space-y-2 border-t border-line/40 pt-3">
-                  <button type="button" className="btn btn-primary w-full py-2.5" disabled={saving} onClick={() => save("novo")}>
+                  <button type="button" className="btn btn-primary w-full py-2.5" disabled={Boolean(saving)} onClick={() => save("novo")}>
                     {saving ? <LoaderCircle size={14} className="animate-spin" /> : <ArrowRight size={14} />}
-                    Salvar e abrir no editor completo
+                    {saving === "opening" ? "Abrindo o editor…" : "Salvar e abrir no editor completo"}
                   </button>
                   <p className="text-center text-[10.5px] text-steel">No editor você poderá alterar 100% dos textos, blocos e valores, direto no documento.</p>
                 </div>

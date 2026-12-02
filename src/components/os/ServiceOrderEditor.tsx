@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { beginNavigation } from "@/lib/realtime-sync";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, FileDown, FileText, LoaderCircle, Plus, Printer, Sparkles, Unlink, Trash2 } from "lucide-react";
@@ -232,7 +233,7 @@ export function ServiceOrderEditor({
       );
       setNotice(data.message);
       if (data.reused) {
-        router.push(`/propostas/${data.proposalId}`);
+        beginNavigation(); router.push(`/propostas/${data.proposalId}`);
         return;
       }
       update({
@@ -265,7 +266,7 @@ export function ServiceOrderEditor({
     if (!window.confirm(`Excluir a OS ${os.number}? A proposta de orçamento, se existir, será preservada.`)) return;
     try {
       await fetchJson(`/api/service-orders/${os.id}`, { method: "DELETE" });
-      router.push("/os");
+      beginNavigation(); router.push("/os");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao excluir.");
     }

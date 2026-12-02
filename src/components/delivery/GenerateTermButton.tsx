@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { beginNavigation } from "@/lib/realtime-sync";
 import { useRouter } from "next/navigation";
 import { FileCheck2, LoaderCircle, Sparkles } from "lucide-react";
 import { fetchJson } from "@/lib/api-client";
@@ -18,7 +19,7 @@ export function GenerateTermButton({ proposalId, aiEnabled }: { proposalId: stri
         method: "POST",
         body: JSON.stringify({ proposalId }),
       });
-      router.push(`/termos/${data.term.id}`);
+      beginNavigation(); router.push(`/termos/${data.term.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao gerar o termo.");
       setBusy(false);

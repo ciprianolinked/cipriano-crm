@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { beginNavigation } from "@/lib/realtime-sync";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowRight, LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -137,7 +138,7 @@ export function NewServiceOrderForm({
           originProposalId: originProposalId || null,
         }),
       });
-      router.push(`/os/${data.serviceOrder.id}`);
+      beginNavigation(); router.push(`/os/${data.serviceOrder.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao abrir a OS.");
       setBusy(false);
