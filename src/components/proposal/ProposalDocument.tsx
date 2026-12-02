@@ -1,8 +1,10 @@
 import "./doc.css";
+import { useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { brl, fmtDate } from "@/lib/brand";
 import { LogoMark } from "@/components/ui/Logo";
 import { InlineArea, InlineNumber, InlineText } from "@/components/ui/Inline";
 import type { ProposalImage } from "@/components/proposal/ProposalImages";
+import { extractDroppedImages } from "@/lib/realtime-sync";
 import { calcTotals, typeLabels } from "@/lib/proposal/catalog";
 import type {
   ProposalItem,
@@ -60,6 +62,9 @@ export type DocEdit = {
   briefing: (patch: Record<string, unknown>) => void;
   addRow: (sectionId: string) => void;
   removeRow: (sectionId: string, index: number) => void;
+  dropImages?: (files: File[], options?: { scope?: string; linkToScopeSection?: boolean }) => void;
+  imagePatch?: (imageId: string, patch: Partial<ProposalImage>, commit?: boolean) => void;
+  imageRemove?: (imageId: string) => void;
 };
 
 function Body({ text }: { text: string }) {
@@ -136,19 +141,50 @@ function ItemsTable({ items, edit }: { items: ProposalItem[]; edit?: DocEdit }) 
                 {rows.map((item) => (
                   <tr key={item.id}>
                     <td>
-                      <InlineText
-                        editable={Boolean(edit)}
-                        className="cip-item-title"
-                        value={item.desc}
-                        onChange={edit && ((v) => edit.item(item.id, { desc: v }))}
-                      />
-                      <InlineText
-                        editable={Boolean(edit)}
-                        className="cip-item-spec"
-                        value={item.spec}
-                        placeholder="Especificação técnica"
-                        onChange={edit && ((v) => edit.item(item.id, { spec: v }))}
-                      />
+                      <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                        {item.showImage && item.imageUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={item.imageUrl}
+                            alt={item.desc}
+                            style={{
+                              width: 54,
+                              height: 44,
+                              objectFit: "contain",
+                              border: "1px solid #d5deea",
+                              borderRadius: 3,
+                              padding: 2,
+                              background: "#ffffff",
+                              flexShrink: 0,
+                            }}
+                          />
+                        ) : null}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <InlineText
+                            editable={Boolean(edit)}
+                            className="cip-item-title"
+                            value={item.desc}
+                            onChange={edit && ((v) => edit.item(item.id, { desc: v }))}
+                          />
+                          <InlineText
+                            editable={Boolean(edit)}
+                            className="cip-item-spec"
+                            value={item.spec}
+                            placeholder="Especificação técnica"
+                            onChange={edit && ((v) => edit.item(item.id, { spec: v }))}
+                          />
+                          {edit && item.imageUrl ? (
+                            <button
+                              type="button"
+                              className="cip-edit-control cip-mini-remove"
+                              style={{ marginTop: 4 }}
+                              onClick={() => edit.item(item.id, { showImage: !item.showImage })}
+                            >
+                              {item.showImage ? "ocultar foto" : "mostrar foto"}
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
                     </td>
                     <td>
                       <InlineText
@@ -366,24 +402,164 @@ export function ProposalDocument({
 
   const setValue = edit ? (patch: Partial<ValueBlockConfig>) => edit.value(patch) : undefined;
 
+  const [dragTargetSection, setDragTargetSection] = useState<string | null>(null);
+  const figActionRef = useRef<{
+    id: string;
+    mode: "move" | "resize";
+    startX: number;
+    startY: number;
+    initX: number;
+    initW: number;
+    initH: number;
+  } | null>(null);
+
   const visibleImages = (proposal.images ?? []).filter((image) => image.includeInPdf);
   const scopeImages = (scope: string) => visibleImages.filter((image) => image.linkToScopeSection && image.scope === scope);
   const galleryImages = visibleImages.filter((image) => !image.linkToScopeSection);
 
-  const imageFigure = (image: ProposalImage, index: number) => (
-    <figure key={image.id} className="cip-figure" style={{ maxWidth: Math.min(100, (image.width / 794) * 100) + "%" }}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={image.url}
-        alt={image.caption || image.fileName}
-        className="cip-figure-img"
-        style={{ transform: `rotate(${image.rotation}deg)`, opacity: image.opacity / 100 }}
-      />
-      <figcaption className="cip-figure-caption">
-        <b>Figura {String(index + 1).padStart(2, "0")}</b> · {image.caption || image.fileName}
-      </figcaption>
-    </figure>
-  );
+  function onFigureDown(event: PointerEvent, image: ProposalImage, mode: "move" | "resize") {
+    if (!edit?.imagePatch) return;
+    event.preventDefault();
+    event.stopPropagation();
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    figActionRef.current = {
+      id: image.id,
+      mode,
+      startX: event.clientX,
+      startY: event.clientY,
+      initX: image.x || 0,
+      initW: image.width || 420,
+      initH: image.height || 260,
+    };
+  }
+
+  function onFigureMove(event: PointerEvent) {
+    const act = figActionRef.current;
+    if (!act || !edit?.imagePatch) return;
+    const dx = event.clientX - act.startX;
+    const dy = event.clientY - act.startY;
+    if (act.mode === "move") {
+      const maxOffset = Math.max(0, 700 - act.initW);
+      const nextX = Math.max(0, Math.min(maxOffset, Math.round(act.initX + dx)));
+      edit.imagePatch(act.id, { x: nextX }, false);
+    } else {
+      const nextW = Math.max(90, Math.min(700, Math.round(act.initW + dx)));
+      const nextH = Math.max(60, Math.min(780, Math.round(act.initH + dy)));
+      edit.imagePatch(act.id, { width: nextW, height: nextH }, false);
+    }
+  }
+
+  function onFigureUp() {
+    const act = figActionRef.current;
+    if (!act || !edit?.imagePatch) return;
+    figActionRef.current = null;
+    const latest = (proposal.images ?? []).find((img) => img.id === act.id);
+    if (latest) {
+      edit.imagePatch(
+        act.id,
+        act.mode === "move" ? { x: latest.x } : { width: latest.width, height: latest.height },
+        true,
+      );
+    }
+  }
+
+  const imageFigure = (image: ProposalImage, index: number) => {
+    const widthPx = Math.max(90, Math.min(700, image.width || 420));
+    const offsetPx = Math.max(0, Math.min(Math.max(0, 700 - widthPx), image.x || 0));
+    return (
+      <figure
+        key={image.id}
+        className={`cip-figure ${editable ? "cip-figure-editable" : ""}`}
+        style={{
+          width: `${widthPx}px`,
+          maxWidth: "100%",
+          marginLeft: `${offsetPx}px`,
+          position: "relative",
+        }}
+        onPointerMove={editable ? onFigureMove : undefined}
+        onPointerUp={editable ? onFigureUp : undefined}
+      >
+        <div
+          style={{ cursor: editable ? "grab" : "default", position: "relative" }}
+          onPointerDown={editable ? (e) => onFigureDown(e, image, "move") : undefined}
+          title={editable ? "Arraste para mover a imagem na folha" : undefined}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={image.url}
+            alt={image.caption || image.fileName}
+            draggable={false}
+            className="cip-figure-img"
+            style={{
+              height: image.height ? `${Math.min(520, Math.max(60, image.height))}px` : undefined,
+              transform: `rotate(${image.rotation}deg)`,
+              opacity: image.opacity / 100,
+            }}
+          />
+          {editable && edit?.imageRemove ? (
+            <button
+              type="button"
+              className="cip-edit-control cip-mini-remove"
+              style={{ position: "absolute", top: 4, right: 4, background: "#ffffff" }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => edit.imageRemove?.(image.id)}
+              title="Remover imagem"
+            >
+              × remover
+            </button>
+          ) : null}
+          {editable && edit?.imagePatch ? (
+            <span
+              className="cip-edit-control"
+              onPointerDown={(e) => onFigureDown(e, image, "resize")}
+              title="Arraste para aumentar ou diminuir a imagem"
+              style={{
+                position: "absolute",
+                right: 0,
+                bottom: 0,
+                width: 18,
+                height: 18,
+                background: "#005e70",
+                color: "#ffffff",
+                fontSize: 10,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: "3px 0 2px 0",
+                cursor: "nwse-resize",
+                userSelect: "none",
+              }}
+            >
+              ↘
+            </span>
+          ) : null}
+        </div>
+        <figcaption className="cip-figure-caption" style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
+          <b>Figura {String(index + 1).padStart(2, "0")} ·</b>
+          {editable && edit?.imagePatch ? (
+            <InlineText
+              editable
+              value={image.caption}
+              placeholder={image.fileName}
+              onChange={(v) => edit.imagePatch?.(image.id, { caption: v }, true)}
+            />
+          ) : (
+            <span>{image.caption || image.fileName}</span>
+          )}
+        </figcaption>
+      </figure>
+    );
+  };
+
+  function handleSectionDrop(event: DragEvent, sectionTitle: string) {
+    if (!edit?.dropImages) return;
+    const files = extractDroppedImages(event.dataTransfer);
+    setDragTargetSection(null);
+    if (!files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    edit.dropImages(files, { scope: sectionTitle, linkToScopeSection: true });
+  }
 
   return (
     <article className="cip-doc" id="proposal-document">
@@ -460,7 +636,29 @@ export function ProposalDocument({
 
       <div className="cip-body">
         {enabled.map((section, index) => (
-          <section className="cip-sec" key={section.id}>
+          <section
+            className="cip-sec"
+            key={section.id}
+            data-section-id={section.id}
+            data-section-title={section.title}
+            style={
+              dragTargetSection === section.id
+                ? { outline: "2px dashed #00a8bd", outlineOffset: 6, borderRadius: 4, background: "rgba(0, 168, 189, 0.04)" }
+                : undefined
+            }
+            onDragOver={
+              editable
+                ? (e) => {
+                    if (Array.from(e.dataTransfer.types).includes("Files")) {
+                      e.preventDefault();
+                      setDragTargetSection(section.id);
+                    }
+                  }
+                : undefined
+            }
+            onDragLeave={editable ? () => setDragTargetSection((cur) => (cur === section.id ? null : cur)) : undefined}
+            onDrop={editable ? (e) => handleSectionDrop(e, section.title) : undefined}
+          >
             <div className="cip-sec-head">
               <span className="cip-sec-num">{String(index + 1).padStart(2, "0")}</span>
               <InlineText

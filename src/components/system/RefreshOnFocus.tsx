@@ -2,27 +2,34 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { subscribeSync } from "@/lib/realtime-sync";
 
 /**
- * Atualiza os dados vindos do servidor quando a aba volta a ficar visível, para que
- * cadastros feitos em outra aba (clientes, propostas, catálogo) apareçam sem recarregar.
- * O estado dos formulários é preservado; o refresh é limitado a uma vez a cada 15 s.
+ * Sincroniza dados renderizados no servidor sem recarregar a página:
+ * reage imediatamente a eventos de mutação (na mesma aba ou em outras abas)
+ * e também atualiza ao recuperar o foco da janela.
  */
-export function RefreshOnFocus({ minIntervalMs = 15_000 }: { minIntervalMs?: number }) {
+export function RefreshOnFocus({ minIntervalMs = 8_000 }: { minIntervalMs?: number }) {
   const router = useRouter();
   const last = useRef(0);
 
   useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
+    const trigger = (force = false) => {
       const now = Date.now();
-      if (now - last.current < minIntervalMs) return;
+      if (!force && now - last.current < minIntervalMs) return;
       last.current = now;
       router.refresh();
     };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") trigger(false);
+    };
+    const unsubscribe = subscribeSync("all", () => {
+      if (document.visibilityState === "visible") trigger(true);
+    });
     window.addEventListener("focus", onVisible);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      unsubscribe();
       window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
     };

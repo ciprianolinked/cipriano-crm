@@ -18,6 +18,9 @@ export type ProposalItem = {
   auto?: "indirect";
   /** Preço de custo unitário antes da margem de segurança (equipamentos). Interno. */
   basePrice?: number;
+  /** Imagem opcional vinda do catálogo (só exibida na proposta se showImage = true). */
+  imageUrl?: string | null;
+  showImage?: boolean;
 };
 
 export type SectionKind = "text" | "table" | "items" | "totals" | "terms";

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -24,6 +24,7 @@ import { fetchJson } from "@/lib/api-client";
 import { useLiveList } from "@/lib/use-live-list";
 import { CatalogPicker } from "@/components/proposal/CatalogPicker";
 import { catalogToItem } from "@/lib/proposal/pricing";
+import { broadcastSync, extractClipboardImages, extractDroppedImages } from "@/lib/realtime-sync";
 import { comodatoSummary, defaultComodato, DEFAULT_COMODATO_TERM } from "@/lib/proposal/comodato";
 import { MAX_INSTALLMENTS, DEFAULT_INSTALLMENTS, DEFAULT_ENTRY_PCT, clampEntryPct, clampInstallments } from "@/lib/proposal/value-block";
 import type { CompetitorAnalysis } from "@/lib/references-analysis";
@@ -119,6 +120,34 @@ export function NewProposalWizard({
   // Inserção direta de produtos do catálogo na proposta
   const [pickerOpen, setPickerOpen] = useState(false);
   const [selectedCatalogItems, setSelectedCatalogItems] = useState<ProposalItem[]>([]);
+  const [pendingImages, setPendingImages] = useState<{ id: string; file: File; previewUrl: string; caption: string }[]>([]);
+
+  function queueImages(files: File[]) {
+    const valid = files.filter((f) => f.type.startsWith("image/"));
+    if (!valid.length) return;
+    setPendingImages((prev) => [
+      ...prev,
+      ...valid.map((file) => ({
+        id: uid(),
+        file,
+        previewUrl: URL.createObjectURL(file),
+        caption: file.name.replace(/\.[^.]+$/, ""),
+      })),
+    ]);
+  }
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      if (pickerOpen) return;
+      const imgs = extractClipboardImages(event.clipboardData);
+      if (!imgs.length) return;
+      event.preventDefault();
+      queueImages(imgs);
+    };
+    window.addEventListener("paste", onPaste, true);
+    return () => window.removeEventListener("paste", onPaste, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickerOpen]);
 
   const maintenance = purpose === "manutencao_mensal";
   const comodato = briefing.comodato ?? defaultComodato();
@@ -251,6 +280,16 @@ export function NewProposalWizard({
         }),
       });
       if (!data.proposal) throw new Error("Não foi possível salvar a proposta.");
+      for (const item of pendingImages) {
+        const form = new FormData();
+        form.append("file", item.file);
+        form.append("fileName", item.file.name);
+        form.append("caption", item.caption);
+        form.append("scope", "Geral");
+        form.append("includeInPdf", "true");
+        await fetch(`/api/proposals/${data.proposal.id}/images`, { method: "POST", body: form }).catch(() => undefined);
+      }
+      broadcastSync("proposals");
       router.push(wantsContract ? `/contratos/novo?proposta=${data.proposal.id}` : `/propostas/${data.proposal.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao salvar.");
@@ -263,7 +302,21 @@ export function NewProposalWizard({
   const comodatoInfo = comodatoSummary(comodato, preview?.draft.items ?? []);
 
   return (
-    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+    <div
+      className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]"
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const targetEl = e.target instanceof HTMLElement ? e.target : null;
+        // Não intercepta o painel de inteligência competitiva de PDFs de concorrentes
+        if (targetEl?.closest("[data-competitor-drop]")) return;
+        const imgs = extractDroppedImages(e.dataTransfer);
+        if (!imgs.length) return;
+        e.preventDefault();
+        queueImages(imgs);
+      }}
+    >
       <div className="space-y-4">
         {/* ETAPA 1 */}
         <section className="card p-5">
@@ -441,11 +494,43 @@ export function NewProposalWizard({
                 open={pickerOpen}
                 onClose={() => setPickerOpen(false)}
                 entries={catalog}
-                onAdd={(entry, qty) => {
-                  setSelectedCatalogItems((prev) => [...prev, catalogToItem(entry, qty)]);
+                onAdd={(entry, qty, options) => {
+                  setSelectedCatalogItems((prev) => [...prev, catalogToItem(entry, qty, options)]);
                   invalidate();
                 }}
               />
+              {pendingImages.length > 0 ? (
+                <div className="rounded-xl border border-signal/35 bg-signal/5 p-3.5">
+                  <div className="label-mono text-signal">Imagens anexadas via Ctrl+V / arraste ({pendingImages.length})</div>
+                  <p className="mt-0.5 text-[10.5px] text-steel">
+                    Estas imagens entrarão automaticamente na proposta ao salvar e poderão ser movidas/redimensionadas no documento.
+                  </p>
+                  <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                    {pendingImages.map((img) => (
+                      <div key={img.id} className="flex items-center gap-2 rounded-lg border border-line/50 bg-abyss2/60 p-2">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={img.previewUrl} alt={img.caption} className="h-11 w-14 rounded bg-white object-contain p-0.5" />
+                        <input
+                          className="field flex-1 py-1 text-[11px]"
+                          value={img.caption}
+                          onChange={(e) =>
+                            setPendingImages((prev) => prev.map((x) => (x.id === img.id ? { ...x, caption: e.target.value } : x)))
+                          }
+                          placeholder="Legenda da imagem"
+                        />
+                        <button
+                          type="button"
+                          className="text-steel hover:text-alarm"
+                          onClick={() => setPendingImages((prev) => prev.filter((x) => x.id !== img.id))}
+                          title="Remover imagem"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               {/* CONDIÇÕES COMERCIAIS */}
               <div className="rounded-xl border border-line/60 bg-abyss2/40 p-4">

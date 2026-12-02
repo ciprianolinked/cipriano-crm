@@ -44,6 +44,12 @@ export default async function NewProposalPage() {
             spec: item.spec,
             unit: item.unit,
             priceCents: item.priceCents,
+            code: item.code,
+            model: item.model,
+            brand: item.brand,
+            segment: item.segment,
+            tags: item.tags,
+            imageUrl: item.imageUrl,
           }))}
         />
       </div>

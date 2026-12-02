@@ -23,6 +23,7 @@ import {
 } from "@/lib/proposal/comodato";
 import { useLiveList } from "@/lib/use-live-list";
 import { fetchJson } from "@/lib/api-client";
+import { broadcastSync, extractClipboardImages, extractDroppedImages } from "@/lib/realtime-sync";
 import { LoaderCircle, Plus, RefreshCw, Undo2 } from "lucide-react";
 import { CatalogPicker } from "@/components/proposal/CatalogPicker";
 import { ProposalImages, type ProposalImage } from "@/components/proposal/ProposalImages";
@@ -50,6 +51,12 @@ export type EditorCatalogItem = {
   spec: string | null;
   unit: string;
   priceCents: number;
+  code?: string | null;
+  model?: string | null;
+  brand?: string | null;
+  segment?: string | null;
+  tags?: string | null;
+  imageUrl?: string | null;
 };
 
 export type EditorRevision = {
@@ -98,6 +105,10 @@ export function ProposalEditor({
   const [proposal, setProposal] = useState<EditorProposal>(initial);
   const [activities, setActivities] = useState<EditorActivity[]>(initialActivities);
   const [images, setImages] = useState<ProposalImage[]>(initialImages);
+  const [imageFlash, setImageFlash] = useState("");
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+  const imgTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [tab, setTab] = useState<"documento" | "itens" | "crm" | "imagens">("documento");
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -257,6 +268,86 @@ export function ProposalEditor({
     });
   }
 
+  async function uploadProposalImages(
+    files: File[],
+    options?: { scope?: string; linkToScopeSection?: boolean },
+  ) {
+    const valid = files.filter((file) => file.type.startsWith("image/"));
+    if (!valid.length) return;
+    setImageFlash("Inserindo imagem no documento…");
+    for (const file of valid) {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("fileName", file.name);
+      form.append("caption", file.name.replace(/\.[^.]+$/, ""));
+      form.append("scope", options?.scope || "Geral");
+      form.append("includeInPdf", "true");
+      form.append("linkToScopeSection", options?.linkToScopeSection ? "true" : "false");
+      try {
+        const data = await fetchJson<{ image: ProposalImage }>(`/api/proposals/${proposal.id}/images`, {
+          method: "POST",
+          body: form,
+        });
+        setImages((prev) => [...prev, data.image]);
+        setImageFlash(
+          options?.linkToScopeSection && options.scope
+            ? `Imagem inserida no bloco “${options.scope}”. Arraste a imagem ou ajuste o tamanho pelo canto ↘.`
+            : "Imagem adicionada aos anexos gráficos do documento! Arraste ou redimensione pelo canto ↘.",
+        );
+      } catch (err) {
+        setImageFlash(err instanceof Error ? err.message : "Não foi possível inserir a imagem.");
+      }
+    }
+    setTimeout(() => setImageFlash(""), 5500);
+  }
+
+  function patchProposalImage(imageId: string, patch: Partial<ProposalImage>, commit = false) {
+    setImages((prev) => prev.map((img) => (img.id === imageId ? { ...img, ...patch } : img)));
+    if (imgTimers.current[imageId]) clearTimeout(imgTimers.current[imageId]);
+    const send = async () => {
+      const latest = imagesRef.current.find((img) => img.id === imageId);
+      const body = latest ? { x: latest.x, y: latest.y, width: latest.width, height: latest.height, caption: latest.caption, ...patch } : patch;
+      try {
+        await fetchJson(`/api/proposals/${proposal.id}/images/${imageId}`, {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        });
+      } catch {
+        // mantém estado visual
+      }
+    };
+    if (commit) void send();
+    else imgTimers.current[imageId] = setTimeout(() => void send(), 450);
+  }
+
+  async function removeProposalImage(imageId: string) {
+    if (!window.confirm("Remover esta imagem da proposta?")) return;
+    setImages((prev) => prev.filter((img) => img.id !== imageId));
+    try {
+      await fetchJson(`/api/proposals/${proposal.id}/images/${imageId}`, { method: "DELETE" });
+    } catch {
+      // ignora se já removida
+    }
+  }
+
+  // Atalho global Ctrl+V de imagens em QUALQUER campo, input, textarea ou bloco da proposta!
+  useEffect(() => {
+    const onGlobalPaste = (event: ClipboardEvent) => {
+      if (pickerOpen) return;
+      const imgs = extractClipboardImages(event.clipboardData);
+      if (!imgs.length) return; // Colagem de texto normal segue intacta
+      event.preventDefault();
+      event.stopPropagation();
+      const targetEl = event.target instanceof HTMLElement ? event.target : null;
+      const secEl = targetEl?.closest("[data-section-title]") as HTMLElement | null;
+      const sectionTitle = secEl?.getAttribute("data-section-title") || undefined;
+      void uploadProposalImages(imgs, sectionTitle ? { scope: sectionTitle, linkToScopeSection: true } : undefined);
+    };
+    window.addEventListener("paste", onGlobalPaste, true);
+    return () => window.removeEventListener("paste", onGlobalPaste, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposal.id, pickerOpen]);
+
   /** Ações de edição direta usadas pelo documento: cada texto alterado atualiza o painel ao lado. */
   const docEdit: DocEdit = {
     section: (id, patch) => patchSection(id, patch),
@@ -282,6 +373,9 @@ export function ProposalEditor({
     value: (patch) => patchValueBlock(patch),
     item: (id, patch) => patchItem(id, patch),
     briefing: (patch) => updateWith((prev) => ({ briefing: { ...(prev.briefing ?? {}), ...patch } })),
+    dropImages: (files, options) => void uploadProposalImages(files, options),
+    imagePatch: patchProposalImage,
+    imageRemove: (imageId) => void removeProposalImage(imageId),
   };
 
   function removeItem(id: string) {
@@ -289,10 +383,12 @@ export function ProposalEditor({
   }
 
   /** Inclui itens do catálogo (popup). A margem de segurança é composta no preço final automaticamente. */
-  function addCatalogEntries(entries: { entry: (typeof catalog)[number]; qty: number }[]) {
+  function addCatalogEntries(
+    entries: { entry: (typeof catalog)[number]; qty: number; options?: { targetScope?: string; includeImage?: boolean } }[],
+  ) {
     updateWith((prev) => ({
       items: finalizeItems(
-        [...prev.items, ...entries.map(({ entry, qty }) => catalogToItem(entry, qty))],
+        [...prev.items, ...entries.map(({ entry, qty, options }) => catalogToItem(entry, qty, options))],
         pricingFrom(prev.briefing),
       ),
     }));
@@ -406,6 +502,7 @@ export function ProposalEditor({
       setProposal((prev) => ({ ...prev, ...extra }));
       setDirty(false);
       setSavedAt(new Date().toLocaleTimeString("pt-BR"));
+      broadcastSync("proposals");
       router.refresh();
       return true;
     } catch {
@@ -597,13 +694,35 @@ export function ProposalEditor({
   const stage = STAGES.find((s) => s.id === proposal.status) ?? STAGES[0];
 
   return (
-    <div className="min-h-screen bg-abyss">
+    <div
+      className="min-h-screen bg-abyss"
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const imgs = extractDroppedImages(e.dataTransfer);
+        if (!imgs.length) return;
+        e.preventDefault();
+        const targetEl = e.target instanceof HTMLElement ? e.target : null;
+        const secEl = targetEl?.closest("[data-section-title]") as HTMLElement | null;
+        const sectionTitle = secEl?.getAttribute("data-section-title") || undefined;
+        void uploadProposalImages(imgs, sectionTitle ? { scope: sectionTitle, linkToScopeSection: true } : undefined);
+      }}
+    >
       <CatalogPicker
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
         entries={catalog}
-        onAdd={(entry, qty) => addCatalogEntries([{ entry, qty }])}
+        onAdd={(entry, qty, options) => addCatalogEntries([{ entry, qty, options }])}
       />
+      {imageFlash ? (
+        <div
+          role="status"
+          className="no-print fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border border-signal/50 bg-navy px-4 py-3 text-[12px] text-white shadow-2xl"
+        >
+          {imageFlash}
+        </div>
+      ) : null}
       <header className="no-print sticky top-0 z-30 border-b border-line/60 bg-abyss/95 backdrop-blur">
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-6">
           <div className="flex min-w-0 items-center gap-3">
@@ -847,7 +966,12 @@ export function ProposalEditor({
               <Panel title={`Blocos do documento (${proposal.sections.filter((s) => s.enabled).length})`} hint="Ative, reordene e edite cada bloco">
                 <div className="space-y-2">
                   {proposal.sections.map((section, index) => (
-                    <details key={section.id} className="rounded-lg border border-line/60 bg-abyss2/60">
+                    <details
+                      key={section.id}
+                      data-section-id={section.id}
+                      data-section-title={section.title}
+                      className="rounded-lg border border-line/60 bg-abyss2/60"
+                    >
                       <summary className="flex cursor-pointer items-center gap-2 px-2.5 py-2">
                         <input
                           type="checkbox"
@@ -1248,7 +1372,8 @@ export function ProposalEditor({
                 proposalId={proposal.id}
                 images={images}
                 onChange={setImages}
-                scopes={Array.from(new Set(proposal.items.map((item) => item.scope).filter(Boolean) as string[]))}
+                scopes={Array.from(new Set([...proposal.sections.map((s) => s.title), ...(proposal.items.map((item) => item.scope).filter(Boolean) as string[])]))}
+                disableGlobalPaste
               />
             </Panel>
           ) : null}

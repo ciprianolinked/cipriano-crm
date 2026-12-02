@@ -102,6 +102,12 @@ export default async function ProposalEditorPage({ params }: { params: Promise<{
         spec: c.spec,
         unit: c.unit,
         priceCents: c.priceCents,
+        code: c.code,
+        model: c.model,
+        brand: c.brand,
+        segment: c.segment,
+        tags: c.tags,
+        imageUrl: c.imageUrl,
       }))}
       initialImages={images}
       activities={activities}

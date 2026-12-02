@@ -93,6 +93,7 @@ export const catalogItems = pgTable("catalog_items", {
   active: boolean("active").notNull().default(true),
   /** ERP-style metadata, all optional so existing catalog items remain valid. */
   code: text("code"),
+  model: text("model"),
   brand: text("brand"),
   segment: text("segment"),
   tags: text("tags"),

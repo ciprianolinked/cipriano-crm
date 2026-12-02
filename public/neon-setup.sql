@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS public.catalog_items (
   price_cents integer DEFAULT 0 NOT NULL,
   active boolean DEFAULT true NOT NULL,
   code text,
+  model text,
   brand text,
   segment text,
   tags text,
@@ -303,6 +304,7 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
 
 -- Metadados opcionais de ERP para itens já existentes (sem sobrescrever valores preenchidos).
 ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS code text;
+ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS model text;
 ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS brand text;
 ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS segment text;
 ALTER TABLE public.catalog_items ADD COLUMN IF NOT EXISTS tags text;

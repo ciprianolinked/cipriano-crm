@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { broadcastSync } from "@/lib/realtime-sync";
 import { brl, fmtDate } from "@/lib/brand";
 import { STAGES } from "@/lib/proposal/types";
 
@@ -30,6 +31,7 @@ const TYPE_LABEL: Record<string, string> = {
 export function Kanban({ initialCards }: { initialCards: KanbanCard[] }) {
   const router = useRouter();
   const [cards, setCards] = useState(initialCards);
+  useEffect(() => { setCards(initialCards); }, [initialCards]);
   const [view, setView] = useState<"kanban" | "lista">("kanban");
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
@@ -55,6 +57,7 @@ export function Kanban({ initialCards }: { initialCards: KanbanCard[] }) {
       body: JSON.stringify({ status }),
     });
     setBusy(null);
+    broadcastSync("proposals");
     router.refresh();
   }
 
@@ -65,6 +68,7 @@ export function Kanban({ initialCards }: { initialCards: KanbanCard[] }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ archived }),
     });
+    broadcastSync("proposals");
     router.refresh();
   }
 

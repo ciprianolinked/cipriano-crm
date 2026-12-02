@@ -110,17 +110,38 @@ export function setItemPrice(item: ProposalItem, price: number, config: PricingC
 
 /** Converts a catalog entry into a proposal line. Equipment margin is applied by finalizeItems. */
 export function catalogToItem(
-  entry: { kind: string; category: string; description: string; spec: string | null; unit: string; priceCents: number },
+  entry: {
+    kind: string;
+    category: string;
+    segment?: string | null;
+    model?: string | null;
+    brand?: string | null;
+    description: string;
+    spec: string | null;
+    unit: string;
+    priceCents: number;
+    imageUrl?: string | null;
+  },
   qty: number,
+  options?: { targetScope?: string; includeImage?: boolean },
 ): ProposalItem {
+  const specParts = [
+    entry.brand ? `Marca: ${entry.brand}` : "",
+    entry.model ? `Modelo: ${entry.model}` : "",
+    entry.spec ?? "",
+  ].filter(Boolean);
+  const chosenScope = options?.targetScope?.trim() || entry.segment?.trim() || entry.category;
+  const includeImg = Boolean(options?.includeImage && entry.imageUrl);
   return {
     id: `cat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     kind: entry.kind === "servico" ? "servico" : "equipamento",
     desc: entry.description,
-    spec: entry.spec ?? "",
+    spec: specParts.join(" · "),
     unit: entry.unit,
     qty: Math.max(1, Math.round(qty) || 1),
     price: entry.priceCents / 100,
-    scope: entry.category,
+    scope: chosenScope,
+    imageUrl: entry.imageUrl ?? null,
+    showImage: includeImg,
   };
 }

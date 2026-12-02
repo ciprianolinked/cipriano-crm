@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Logo } from "@/components/ui/Logo";
+import { broadcastSync } from "@/lib/realtime-sync";
 
 export type SettingsFormValues = {
   id: string;
@@ -46,6 +47,7 @@ export function SettingsForm({ initial }: { initial: SettingsFormValues }) {
     setBusy(false);
     if (res.ok) {
       setSaved(true);
+      broadcastSync("settings");
       router.refresh();
     }
   }

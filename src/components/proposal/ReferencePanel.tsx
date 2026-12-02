@@ -245,7 +245,7 @@ export function ReferencePanel({
   const isText = (mime: string) => mime.startsWith("text/");
 
   return (
-    <section className="card p-5">
+    <section data-competitor-drop="true" className="card p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="label-mono text-signal">Inteligência competitiva · até {maxFiles} arquivos</div>

@@ -62,7 +62,7 @@ export type PdfProposalData = {
   warranty: string | null;
   artIncluded: boolean;
   briefing?: Record<string, unknown> | null;
-  images?: { url: string; dataUrl?: string | null; caption: string; fileName: string; scope: string; includeInPdf: boolean; linkToScopeSection: boolean; rotation: number; opacity: number }[];
+  images?: { url: string; dataUrl?: string | null; caption: string; fileName: string; scope: string; includeInPdf: boolean; linkToScopeSection: boolean; rotation: number; opacity: number; x?: number; width?: number; height?: number }[];
 };
 
 const W = 210;
@@ -507,31 +507,33 @@ export class A4Sheet {
     this.y += height;
   }
 
-  /** Draws proposal figures with caption and a stable number, keeping them inside the page. */
-  figures(images: { url: string; dataUrl?: string | null; caption: string; fileName: string; scope: string; includeInPdf: boolean; linkToScopeSection: boolean; rotation: number; opacity: number }[]) {
+  /** Draws proposal figures with caption, respecting custom width and horizontal placement. */
+  figures(images: { url: string; dataUrl?: string | null; caption: string; fileName: string; scope: string; includeInPdf: boolean; linkToScopeSection: boolean; rotation: number; opacity: number; x?: number; width?: number; height?: number }[]) {
     const pdf = this.pdf;
     let index = 1;
     for (const image of images) {
       if (!image.includeInPdf) continue;
       const source = image.dataUrl || image.url;
-      const maxWidth = CONTENT * 0.82;
-      const maxHeight = 95;
-      const width = maxWidth;
-      const height = Math.max(18, Math.min(maxHeight, width * 0.62));
+      const ratioW = Math.min(1, Math.max(0.2, (image.width ?? 420) / 700));
+      const width = Math.min(CONTENT - 8, CONTENT * ratioW);
+      const aspect = (image.height ?? 260) / Math.max(1, image.width ?? 420);
+      const height = Math.max(18, Math.min(110, width * aspect));
+      const offsetMm = Math.min(Math.max(0, CONTENT - (width + 8)), ((image.x ?? 0) / 700) * CONTENT);
+      const boxX = M.left + offsetMm;
       if (this.y + height + 16 > CONTENT_BOTTOM) this.newPage();
       const y = this.y + 4;
       pdf.setFillColor(...C.pale);
       pdf.setDrawColor(...C.rule);
       pdf.setLineWidth(0.3);
-      pdf.roundedRect(M.left, y, width + 8, height + 12, 1, 1, "S");
+      pdf.roundedRect(boxX, y, width + 8, height + 12, 1, 1, "S");
       try {
-        pdf.addImage(source, "DATA_URL", M.left + 4, y + 4, width, height, undefined, "FAST");
+        pdf.addImage(source, "DATA_URL", boxX + 4, y + 4, width, height, undefined, "FAST");
       } catch {
         // A broken/unsupported image must not stop the document from being generated.
       }
       this.y = y + height + 14;
       this.setBody(8.6, false, C.steel);
-      pdf.text(clip(pdf, `Figura ${String(index).padStart(2, "0")} · ${image.caption || image.fileName}`, CONTENT), M.left, this.y);
+      pdf.text(clip(pdf, `Figura ${String(index).padStart(2, "0")} · ${image.caption || image.fileName}`, CONTENT), boxX, this.y);
       this.y += 6;
       index++;
     }
@@ -707,6 +709,12 @@ export function renderProposalPdf(pdf: jsPDF, doc: PdfProposalData, settings: Pd
   const enabled = doc.sections.filter((section) => section.enabled);
   enabled.forEach((section, index) => {
     sheet.heading(String(index + 1).padStart(2, "0"), section.title);
+    const scopedFigs = (doc.images ?? []).filter(
+      (image) => image.includeInPdf && image.linkToScopeSection && image.scope === section.title,
+    );
+    if (scopedFigs.length) {
+      sheet.figures(scopedFigs);
+    }
 
     if (section.kind === "terms") {
       const { intro, rows } = conditionRows(section, doc, maintenance);

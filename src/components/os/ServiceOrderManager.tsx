@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { broadcastSync } from "@/lib/realtime-sync";
 import { ArrowRight, CalendarClock, FileText, Plus, Search, Wrench } from "lucide-react";
 import { brl, fmtDate } from "@/lib/brand";
 import { fetchJson } from "@/lib/api-client";
@@ -48,6 +49,8 @@ const TABS: { id: "abertas" | "campo" | "orcamento" | "concluidas" | "todas"; la
 
 export function ServiceOrderManager({ orders }: { orders: OsListItem[] }) {
   const router = useRouter();
+  const [list, setList] = useState<OsListItem[]>(orders);
+  useEffect(() => { setList(orders); }, [orders]);
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("abertas");
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("");
@@ -56,7 +59,7 @@ export function ServiceOrderManager({ orders }: { orders: OsListItem[] }) {
 
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return orders.filter((os) => {
+    return list.filter((os) => {
       if (kind && os.kind !== kind) return false;
       if (tab === "abertas" && !OPEN_OS_STATUSES.includes(os.status as never)) return false;
       if (tab === "campo" && os.status !== "em_execucao") return false;
@@ -71,28 +74,31 @@ export function ServiceOrderManager({ orders }: { orders: OsListItem[] }) {
         (os.budgetProposalNumber ?? "").toLowerCase().includes(term)
       );
     });
-  }, [orders, tab, kind, search]);
+  }, [list, tab, kind, search]);
 
   const stats = useMemo(() => {
-    const open = orders.filter((o) => OPEN_OS_STATUSES.includes(o.status as never));
+    const open = list.filter((o) => OPEN_OS_STATUSES.includes(o.status as never));
     return {
       open: open.length,
-      field: orders.filter((o) => o.status === "em_execucao").length,
-      waiting: orders.filter((o) => o.status === "aguardando_orcamento").length,
-      withBudget: orders.filter((o) => o.budgetProposalId).length,
+      field: list.filter((o) => o.status === "em_execucao").length,
+      waiting: list.filter((o) => o.status === "aguardando_orcamento").length,
+      withBudget: list.filter((o) => o.budgetProposalId).length,
       openValue: open.reduce((sum, o) => sum + soPartsCents(o).totalCents, 0),
-      budgetValue: orders.reduce((sum, o) => sum + (o.budgetTotalCents || 0), 0),
+      budgetValue: list.reduce((sum, o) => sum + (o.budgetTotalCents || 0), 0),
     };
-  }, [orders]);
+  }, [list]);
 
   async function changeStatus(os: OsListItem, status: string) {
     setBusy(os.id);
     setMessage("");
+    setList((prev) => prev.map((item) => (item.id === os.id ? { ...item, status } : item)));
     try {
       await fetchJson(`/api/service-orders/${os.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
       setMessage(`OS ${os.number} atualizada para “${osStatus(status).label}”.`);
+      broadcastSync("service-orders");
       router.refresh();
     } catch (err) {
+      setList(orders);
       setMessage(err instanceof Error ? err.message : "Falha ao atualizar a OS.");
     } finally {
       setBusy(null);

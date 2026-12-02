@@ -115,6 +115,7 @@ const MIGRATIONS: string[] = [
     updated_at timestamptz DEFAULT now() NOT NULL
   )`,
   `ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS code text`,
+  `ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS model text`,
   `ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS brand text`,
   `ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS segment text`,
   `ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS tags text`,

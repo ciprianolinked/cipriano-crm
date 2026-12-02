@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { LoaderCircle, Trash2 } from "lucide-react";
+import { broadcastSync } from "@/lib/realtime-sync";
 
 export function ProposalDeleteButton({ id, number, revisionCount = 1, compact = false }: { id: string; number: string; revisionCount?: number; compact?: boolean }) {
   const router = useRouter();
@@ -19,6 +20,7 @@ export function ProposalDeleteButton({ id, number, revisionCount = 1, compact = 
       const res = await fetch(`/api/proposals/${id}`, { method: "DELETE" });
       const data = await res.json() as { error?: string; deletedCount?: number };
       if (!res.ok) throw new Error(data.error || "Não foi possível excluir a proposta.");
+      broadcastSync("proposals");
       router.push("/propostas");
       router.refresh();
     } catch (err) {

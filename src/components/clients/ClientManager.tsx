@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { broadcastSync } from "@/lib/realtime-sync";
 import { Building2, CheckCircle2, FilePenLine, LoaderCircle, Plus, Search, UserRound, X } from "lucide-react";
 import { brl } from "@/lib/brand";
 import { formatCnpj, isValidCnpj, normalizeDocument, type CnpjCompany } from "@/lib/cnpj";
@@ -23,6 +24,8 @@ const fields: [keyof FormState, string, string][] = [
 
 export function ClientManager({ clients }: { clients: ClientRecord[] }) {
   const router = useRouter();
+  const [list, setList] = useState<ClientRecord[]>(clients);
+  useEffect(() => { setList(clients); }, [clients]);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -39,7 +42,7 @@ export function ClientManager({ clients }: { clients: ClientRecord[] }) {
   const lastConsulted = useRef("");
   const inFlight = useRef("");
 
-  const filtered = clients.filter((c) => [c.name, c.company, c.city, c.segment, c.contactName, c.document, normalizeDocument(c.document ?? "")].filter(Boolean).join(" ").toLowerCase().includes(query.toLowerCase()));
+  const filtered = list.filter((c) => [c.name, c.company, c.city, c.segment, c.contactName, c.document, normalizeDocument(c.document ?? "")].filter(Boolean).join(" ").toLowerCase().includes(query.toLowerCase()));
 
   function cancelLookup() { requestId.current++; controller.current?.abort(); inFlight.current = ""; setLooking(false); }
   function setField(key: keyof FormState, value: string) { setForm((prev) => ({ ...prev, [key]: value })); setError(""); }
@@ -85,16 +88,25 @@ export function ClientManager({ clients }: { clients: ClientRecord[] }) {
     setBusy(true);
     try {
       const res = await fetch(editingId ? `/api/clients/${editingId}` : "/api/clients", { method: editingId ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
-      const data = await res.json() as { error?: string };
+      const data = await res.json() as { error?: string; client?: Omit<ClientRecord, "proposals" | "pipelineCents"> };
       if (!res.ok) throw new Error(data.error || "Não foi possível salvar. Seus dados foram mantidos no formulário.");
-      cancelLookup(); setForm(emptyForm); setEditingId(null); setOpen(false); setFlash("Cliente salvo com sucesso."); router.refresh();
+      if (data.client) {
+        setList((prev) =>
+          editingId
+            ? prev.map((c) => (c.id === editingId ? { ...c, ...data.client! } : c))
+            : [{ ...data.client!, proposals: 0, pipelineCents: 0 }, ...prev],
+        );
+      }
+      cancelLookup(); setForm(emptyForm); setEditingId(null); setOpen(false); setFlash("Cliente salvo em tempo real.");
+      broadcastSync("clients");
+      router.refresh();
     } catch (err) { setError(err instanceof Error ? err.message : "Falha ao salvar. Tente novamente."); }
     finally { setBusy(false); }
   }
   function edit(c: ClientRecord) { cancelLookup(); setEditingId(c.id); setOpen(true); setMode("manual"); setError(""); setLookupMessage(""); setLookupOk(false); lastConsulted.current = ""; setForm({ name: c.name, company: c.company ?? "", contactName: c.contactName ?? "", email: c.email ?? "", phone: c.phone ?? "", document: c.document ?? "", address: c.address ?? "", city: c.city ?? "", state: c.state ?? "", segment: c.segment ?? "", source: c.source ?? "", notes: c.notes ?? "" }); }
   async function remove(c: ClientRecord) {
     if (!window.confirm(`Excluir o cadastro de ${c.name}? As propostas já emitidas serão preservadas.`)) return;
-    try { const res = await fetch(`/api/clients/${c.id}`, { method: "DELETE" }); if (!res.ok) throw new Error(); router.refresh(); setFlash("Cadastro removido."); } catch { setFlash("Não foi possível excluir. Tente novamente."); }
+    try { const res = await fetch(`/api/clients/${c.id}`, { method: "DELETE" }); if (!res.ok) throw new Error(); setList((prev) => prev.filter((item) => item.id !== c.id)); broadcastSync("clients"); router.refresh(); setFlash("Cadastro removido."); } catch { setFlash("Não foi possível excluir. Tente novamente."); }
   }
 
   return <div className="space-y-4">
