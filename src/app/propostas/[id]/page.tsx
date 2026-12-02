@@ -94,11 +94,14 @@ interface CatalogOption {
   kind: string;
   category: string;
   segment: string;
+  brand: string | null;
+  model: string | null;
   description: string;
   spec: string;
   unit: string;
   supplierPriceCents: number;
   priceCents: number;
+  imageUrl: string | null;
 }
 
 const PROPOSAL_SEGMENTS = [
@@ -153,6 +156,7 @@ export default function ProposalDetailPage({
   const [toast, setToast] = useState("");
   const [rewritingId, setRewritingId] = useState<string | null>(null);
   const [reanalyzing, setReanalyzing] = useState(false);
+  const [refreshingCatalog, setRefreshingCatalog] = useState(false);
 
   // Catalog picker modal
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -430,6 +434,51 @@ export default function ProposalDetailPage({
       notify(
         `Markup (${nextMarkup}%) e BDI (${nextBdi}%) aplicados em massa a todos os ${updatedItems.length} itens.`
       );
+    }
+  }
+
+  /** Sincroniza custo, descrição e imagem dos itens vinculados ao Catálogo ERP. */
+  async function handleRefreshFromCatalog() {
+    if (!proposal) return;
+    setRefreshingCatalog(true);
+    try {
+      const res = await fetch("/api/catalog");
+      const data = await res.json();
+      const catalogItems: CatalogOption[] = data.items ?? [];
+      if (catalogItems.length > 0) setCatalog(catalogItems);
+
+      let updatedCount = 0;
+      const nextItems = proposal.items.map((item) => {
+        if (!item.catalogId) return item;
+        const cat = catalogItems.find((c) => c.id === item.catalogId);
+        if (!cat) return item;
+
+        const baseCost = Number(
+          ((cat.supplierPriceCents || cat.priceCents) / 100).toFixed(2)
+        );
+        const m = item.markupPct ?? proposal.markupPct ?? 30;
+        const b = item.bdiPct ?? proposal.bdiPct ?? 0;
+        updatedCount++;
+
+        return {
+          ...item,
+          desc: cat.description || item.desc,
+          spec: cat.spec || item.spec,
+          unit: cat.unit || item.unit,
+          imageUrl: cat.imageUrl || item.imageUrl || null,
+          cost: baseCost,
+          price: calcSalePriceFromCost(baseCost, m, b),
+        };
+      });
+
+      updateField("items", nextItems);
+      notify(
+        updatedCount > 0
+          ? `${updatedCount} item(ns) sincronizado(s) com o catálogo — custo, descrição e imagem atualizados.`
+          : "Nenhum item desta proposta está vinculado ao catálogo ERP."
+      );
+    } finally {
+      setRefreshingCatalog(false);
     }
   }
 
@@ -801,6 +850,34 @@ export default function ProposalDetailPage({
                   {/* KIND: ITEMS — Scope-grouped Equipment & Services Tables */}
                   {sec.kind === "items" && (
                     <div className="mt-3 space-y-4">
+                      {/* Toolbar de sincronização com o Catálogo ERP */}
+                      <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                        <span className="text-[11px] text-slate-600">
+                          Itens vinculados ao Catálogo ERP · sincronize quando atualizar custos no
+                          catálogo.
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCatalogOpen(true)}
+                            className="rounded-lg bg-[#0A192F] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#123054]"
+                          >
+                            + Catálogo ERP
+                          </button>
+                          <button
+                            type="button"
+                            disabled={refreshingCatalog}
+                            onClick={handleRefreshFromCatalog}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#005e70] px-3 py-1.5 text-[11px] font-semibold text-[#005e70] transition hover:bg-[#005e70]/10 disabled:opacity-50"
+                          >
+                            <RefreshCw className={`h-3.5 w-3.5 ${refreshingCatalog ? "animate-spin" : ""}`} />
+                            {refreshingCatalog
+                              ? "Atualizando..."
+                              : "Atualizar valores do catálogo"}
+                          </button>
+                        </div>
+                      </div>
+
                       {scopeGroups.length === 0 && (
                         <div className="no-print rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
                           <p className="text-xs font-medium text-slate-700">
@@ -849,18 +926,37 @@ export default function ProposalDetailPage({
                                   <th className="px-2 py-2 text-center">Qtd.</th>
                                   <th className="px-2.5 py-2 text-right">Unitário</th>
                                   <th className="px-2.5 py-2 text-right">Total</th>
+                                  <th className="no-print w-20 px-1 py-2" />
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-200">
                                 {grp.items.map(({ item, index }) => (
                                   <tr key={item.id}>
                                     <td className="px-2.5 py-2">
-                                      <div className="font-semibold text-slate-900">{item.desc}</div>
-                                      {item.spec && (
-                                        <div className="mt-0.5 text-[10px] text-slate-600">
-                                          {item.spec}
+                                      <div className="flex items-start gap-2.5">
+                                        {item.showImage !== false && item.imageUrl ? (
+                                          // eslint-disable-next-line @next/next/no-img-element
+                                          <img
+                                            src={item.imageUrl}
+                                            alt={item.desc}
+                                            className="h-12 w-12 shrink-0 rounded border border-slate-200 bg-white object-contain p-0.5"
+                                          />
+                                        ) : (
+                                          <div className="no-print flex h-12 w-12 shrink-0 items-center justify-center rounded border border-dashed border-slate-300 text-slate-300">
+                                            <ImageIcon className="h-4 w-4" />
+                                          </div>
+                                        )}
+                                        <div className="min-w-0">
+                                          <div className="font-semibold text-slate-900">
+                                            {item.desc}
+                                          </div>
+                                          {item.spec && (
+                                            <div className="mt-0.5 text-[10px] leading-snug text-slate-600">
+                                              {item.spec}
+                                            </div>
+                                          )}
                                         </div>
-                                      )}
+                                      </div>
                                     </td>
                                     <td className="px-2 py-2 text-center font-mono text-slate-700">
                                       {item.unit}
@@ -904,12 +1000,54 @@ export default function ProposalDetailPage({
                                     <td className="px-2.5 py-2 text-right font-mono font-semibold text-slate-900">
                                       {formatReais(item.qty * item.price)}
                                     </td>
+                                    {/* Ações rápidas por item (fora da impressão) */}
+                                    <td className="no-print w-20 px-1 py-2 text-right">
+                                      <div className="flex items-center justify-end gap-1">
+                                        <button
+                                          type="button"
+                                          title={
+                                            item.showImage !== false
+                                              ? "Ocultar imagem deste item no documento"
+                                              : "Mostrar imagem deste item no documento"
+                                          }
+                                          disabled={!item.imageUrl}
+                                          onClick={() => {
+                                            const next = [...proposal.items];
+                                            next[index] = {
+                                              ...next[index],
+                                              showImage: item.showImage === false,
+                                            };
+                                            updateField("items", next);
+                                          }}
+                                          className={`rounded p-1 transition ${
+                                            item.imageUrl && item.showImage !== false
+                                              ? "text-[#005e70] hover:bg-[#005e70]/10"
+                                              : "text-slate-400 hover:bg-slate-100"
+                                          } disabled:opacity-30`}
+                                        >
+                                          <ImageIcon className="h-4 w-4" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          title="Remover este item da proposta"
+                                          onClick={() =>
+                                            updateField(
+                                              "items",
+                                              proposal.items.filter((_, i) => i !== index)
+                                            )
+                                          }
+                                          className="rounded p-1 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                                        >
+                                          <Trash2 className="h-4 w-4" />
+                                        </button>
+                                      </div>
+                                    </td>
                                   </tr>
                                 ))}
                               </tbody>
                               <tfoot>
                                 <tr className="border-t border-slate-200 bg-slate-50 font-mono text-[10.5px]">
-                                  <td colSpan={4} className="px-2.5 py-1.5 text-right text-slate-600">
+                                  <td colSpan={5} className="px-2.5 py-1.5 text-right text-slate-600">
                                     Subtotal · {grp.scope}
                                   </td>
                                   <td className="px-2.5 py-1.5 text-right font-bold text-slate-900">
@@ -1816,6 +1954,19 @@ export default function ProposalDetailPage({
                   </button>
                 </div>
 
+                <button
+                  type="button"
+                  disabled={refreshingCatalog}
+                  onClick={handleRefreshFromCatalog}
+                  className="btn w-full border-signal/40 py-1.5 text-xs text-signal"
+                  title="Atualiza custo, descrição e imagem dos itens vinculados ao Catálogo ERP"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${refreshingCatalog ? "animate-spin" : ""}`} />
+                  {refreshingCatalog
+                    ? "Atualizando valores..."
+                    : "Atualizar valores do catálogo"}
+                </button>
+
                 {/* Formulário para acrescentar produto no seu segmento direto na proposta */}
                 {customOpen && (
                   <form
@@ -2128,6 +2279,53 @@ export default function ProposalDetailPage({
                             </div>
                           </div>
 
+                          {/* Imagem do produto + controle de exibição no documento */}
+                          <div className="flex items-center gap-2 rounded-lg border border-line/50 bg-abyss2/50 p-2">
+                            {item.showImage !== false && item.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={item.imageUrl}
+                                alt=""
+                                className="h-11 w-11 shrink-0 rounded border border-line/70 bg-white object-contain p-0.5"
+                              />
+                            ) : (
+                              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded border border-dashed border-line/70 text-steel/60">
+                                <ImageIcon className="h-4 w-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <input
+                                type="text"
+                                value={item.imageUrl ?? ""}
+                                onChange={(e) => {
+                                  const next = [...proposal.items];
+                                  next[idx] = {
+                                    ...next[idx],
+                                    imageUrl: e.target.value || null,
+                                    showImage: e.target.value ? next[idx].showImage !== false : false,
+                                  };
+                                  updateField("items", next);
+                                }}
+                                placeholder="URL da imagem do produto (ou sincronize do catálogo)"
+                                className="field py-1 text-[10.5px]"
+                              />
+                              <label className="mt-1 flex cursor-pointer items-center gap-1.5 text-[10.5px] text-silver">
+                                <input
+                                  type="checkbox"
+                                  checked={item.showImage !== false && Boolean(item.imageUrl)}
+                                  disabled={!item.imageUrl}
+                                  onChange={(e) => {
+                                    const next = [...proposal.items];
+                                    next[idx] = { ...next[idx], showImage: e.target.checked };
+                                    updateField("items", next);
+                                  }}
+                                  className="accent-signal"
+                                />
+                                Mostrar imagem no documento
+                              </label>
+                            </div>
+                          </div>
+
                           <div className="flex items-center justify-between text-[10.5px]">
                             {hasCustomPricing ? (
                               <button
@@ -2370,9 +2568,23 @@ export default function ProposalDetailPage({
                     key={c.id}
                     className="flex items-center justify-between gap-2 rounded-lg border border-line/60 bg-navy/50 p-2.5"
                   >
-                    <div className="min-w-0">
-                      <div className="font-mono text-[10px] text-signal">{c.code}</div>
-                      <div className="truncate text-xs font-medium text-white">{c.description}</div>
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {c.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={c.imageUrl}
+                          alt=""
+                          className="h-9 w-9 shrink-0 rounded border border-line/70 bg-white object-contain p-0.5"
+                        />
+                      ) : (
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-line/60 bg-abyss2/70 text-steel/60">
+                          <ImageIcon className="h-3.5 w-3.5" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-mono text-[10px] text-signal">{c.code}</div>
+                        <div className="truncate text-xs font-medium text-white">{c.description}</div>
+                      </div>
                     </div>
                       <button
                         type="button"
@@ -2400,6 +2612,8 @@ export default function ProposalDetailPage({
                               markupPct: null,
                               bdiPct: null,
                               price: salePrice,
+                              imageUrl: c.imageUrl || null,
+                              showImage: true,
                             },
                           ]);
                           notify(`${c.description} adicionado (custo ${formatReais(baseCost)} → venda ${formatReais(salePrice)}).`);

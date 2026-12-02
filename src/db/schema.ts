@@ -22,6 +22,8 @@ export interface ProposalItem {
   markupPct?: number | null; // markup individual (%) opcional; null/undefined usa o da proposta
   bdiPct?: number | null; // BDI individual (%) opcional; null/undefined usa o da proposta
   price: number; // preço unitário de venda em BRL (ex: 448.41)
+  imageUrl?: string | null; // imagem oficial do produto (fabricante/catálogo)
+  showImage?: boolean; // exibir a imagem deste item no documento A4 da proposta
 }
 
 export interface MatrixRow {

@@ -43,6 +43,7 @@ interface CatalogOption {
   unit: string;
   supplierPriceCents: number;
   priceCents: number;
+  imageUrl: string | null;
 }
 
 const SEGMENTS = [
@@ -248,6 +249,8 @@ export default function NovaPropostaPage() {
           markupPct: null,
           bdiPct: null,
           price: salePrice,
+          imageUrl: cat.imageUrl || null,
+          showImage: true,
         },
       ];
     });
@@ -1479,7 +1482,20 @@ export default function NovaPropostaPage() {
                     key={c.id}
                     className="flex items-center justify-between gap-3 rounded-xl border border-line/60 bg-navy/50 p-3 hover:border-signal/50"
                   >
-                    <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-3">
+                      {c.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={c.imageUrl}
+                          alt=""
+                          className="h-11 w-11 shrink-0 rounded border border-line/70 bg-white object-contain p-0.5"
+                        />
+                      ) : (
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded border border-line/60 bg-abyss2/70 text-steel/60">
+                          <Package className="h-4 w-4" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[10.5px] font-bold text-signal">
                           {c.code}
@@ -1493,6 +1509,7 @@ export default function NovaPropostaPage() {
                       {c.spec && (
                         <div className="truncate text-[11px] text-steel">{c.spec}</div>
                       )}
+                      </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
                       <div className="text-right">

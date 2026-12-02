@@ -61,6 +61,9 @@ export default function CatalogoPage() {
   const [enrichMsg, setEnrichMsg] = useState("");
   const [saving, setSaving] = useState(false);
   const [enriching, setEnriching] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState("");
+  const [rowImageBusy, setRowImageBusy] = useState<string | null>(null);
 
   // Supplier Bulk Importer Modal
   const [importOpen, setImportOpen] = useState(false);
@@ -216,6 +219,74 @@ export default function CatalogoPage() {
     }
   }
 
+  /** Busca imagem oficial do fabricante para um item do catálogo e grava a URL. */
+  async function fetchImageForItem(item: CatalogItem): Promise<string | null> {
+    const res = await fetch("/api/ai/catalog-enrich", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        description: item.description,
+        brand: item.brand,
+        model: item.model,
+      }),
+    });
+    if (!res.ok) return null;
+    const d = await res.json();
+    return (d.enriched as { imageUrl?: string | null } | undefined)?.imageUrl ?? null;
+  }
+
+  async function handleRowImage(item: CatalogItem) {
+    setRowImageBusy(item.id);
+    try {
+      const url = await fetchImageForItem(item);
+      if (url) {
+        await fetch(`/api/catalog/${item.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ imageUrl: url }),
+        });
+        await loadCatalog();
+      }
+    } finally {
+      setRowImageBusy(null);
+    }
+  }
+
+  /** Preenche em lote as imagens oficiais de todos os itens que ainda não possuem foto. */
+  async function handleBulkImages() {
+    const missing = items.filter((i) => !i.imageUrl);
+    if (missing.length === 0) {
+      setBulkProgress("Todos os itens já possuem imagem.");
+      return;
+    }
+    setBulkBusy(true);
+    setBulkProgress(`Buscando imagens oficiais de ${missing.length} item(ns)...`);
+    let found = 0;
+    for (let idx = 0; idx < missing.length; idx += 1) {
+      const item = missing[idx];
+      setBulkProgress(
+        `Buscando imagens oficiais... ${idx + 1}/${missing.length} (${item.code}) · ${found} encontrada(s)`
+      );
+      try {
+        const url = await fetchImageForItem(item);
+        if (url) {
+          found += 1;
+          await fetch(`/api/catalog/${item.id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ imageUrl: url }),
+          });
+        }
+      } catch {
+        // segue para o próximo item
+      }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    await loadCatalog();
+    setBulkProgress(`Concluído: ${found} de ${missing.length} imagem(ns) oficial(is) adicionada(s).`);
+    setBulkBusy(false);
+  }
+
   async function handleInlineCostSave(item: CatalogItem, newCostReais: number) {
     const newCostCents = Math.max(0, Math.round(newCostReais * 100));
     setItems((prev) =>
@@ -308,7 +379,16 @@ export default function CatalogoPage() {
             de imagem oficial do fabricante) ou importe listas de distribuidores.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={handleBulkImages}
+            className="btn border-signal/40 text-xs text-signal"
+          >
+            <Sparkles className={`h-3.5 w-3.5 ${bulkBusy ? "animate-pulse" : ""}`} />
+            {bulkBusy ? "Buscando imagens..." : "Buscar imagens com IA (itens sem foto)"}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -325,6 +405,11 @@ export default function CatalogoPage() {
             Novo produto / serviço
           </button>
         </div>
+        {bulkProgress && (
+          <p className="text-[11.5px] text-steel">
+            {bulkProgress}
+          </p>
+        )}
       </section>
 
       {/* Filters */}
@@ -450,6 +535,20 @@ export default function CatalogoPage() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex gap-1.5">
+                        <button
+                          type="button"
+                          disabled={rowImageBusy === item.id}
+                          onClick={() => handleRowImage(item)}
+                          title="Buscar imagem oficial do fabricante"
+                          className={`btn px-2 py-1 text-[11px] ${
+                            item.imageUrl ? "border-armed/40 text-armed" : ""
+                          }`}
+                        >
+                          <Sparkles
+                            className={`h-3 w-3 ${rowImageBusy === item.id ? "animate-pulse" : ""}`}
+                          />
+                          Imagem
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEdit(item)}
