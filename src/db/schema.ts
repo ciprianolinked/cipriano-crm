@@ -1,263 +1,257 @@
 import {
-  boolean,
-  date,
-  integer,
-  jsonb,
-  numeric,
   pgTable,
-  serial,
   text,
+  integer,
+  boolean,
+  doublePrecision,
   timestamp,
-  uuid,
+  jsonb,
 } from "drizzle-orm/pg-core";
 
-/* ------------------------------------------------------------------ */
-/* Identidade / papel timbrado + padrões comerciais + chaves de IA      */
-/* ------------------------------------------------------------------ */
+export interface ProposalItem {
+  id: string;
+  catalogId?: string | null;
+  kind: "equipamento" | "servico" | "material";
+  desc: string;
+  spec: string;
+  unit: string;
+  qty: number;
+  price: number; // in BRL reais (e.g. 2500.00) matching live API format
+}
+
+export interface ProposalSection {
+  id: string;
+  title: string;
+  kind: "text" | "items" | "terms";
+  body: string;
+  enabled: boolean;
+}
+
+export interface ServiceOrderItem {
+  id: string;
+  desc: string;
+  unit: string;
+  qty: number;
+  priceCents: number;
+}
+
+export interface ContractReadjust {
+  id: string;
+  appliedAt: string;
+  indexName: string;
+  pct: number;
+  previousCents: number;
+  newCents: number;
+  notes?: string;
+}
+
+export interface HandoverCheckItem {
+  id: string;
+  label: string;
+  checked: boolean;
+  note?: string;
+}
 
 export const settings = pgTable("settings", {
-  id: serial("id").primaryKey(),
-  brandName: text("brand_name").notNull().default("Cipriano Tech & Security"),
-  legalName: text("legal_name").notNull().default("CIPRIANO TECNOLOGIA E SEGURANCA LTDA"),
-  tagline: text("tagline").notNull().default("Projetos, instalação e manutenção de sistemas eletrônicos de segurança"),
-  technicalManager: text("technical_manager").notNull().default("Gabriel Cipriano"),
-  managerRole: text("manager_role").notNull().default("Diretor Técnico"),
-  crea: text("crea").notNull().default("CREA-SP"),
-  cnpj: text("cnpj").notNull().default("00.000.000/0001-00"),
-  whatsapp: text("whatsapp").notNull().default("(12) 99999-9999"),
-  phone: text("phone").notNull().default("(12) 3206-7623"),
-  email: text("email").notNull().default("contato@ciprianotech.com.br"),
-  site: text("site").notNull().default("www.ciprianotech.com.br"),
-  address: text("address").notNull().default("São José dos Campos · SP"),
-  businessHours: text("business_hours")
-    .notNull()
-    .default("Comercial seg–sex 8h–18h · Suporte técnico sob contrato"),
-  defaultValidityDays: integer("default_validity_days").notNull().default(15),
-  paymentTerms: text("payment_terms")
-    .notNull()
-    .default("Entrada na assinatura e parcelamento no cartão (1 a 60×). O restante é pago na entrega técnica."),
-  deliveryTerm: text("delivery_term").notNull().default("Até 15 dias corridos após a assinatura e liberação de acesso."),
-  warranty: text("warranty")
-    .notNull()
-    .default("12 meses contra defeitos de fabricação e instalação, conforme cláusula de garantia."),
+  id: text("id").primaryKey().default("default"),
+  companyName: text("company_name").notNull(),
+  legalName: text("legal_name").notNull(),
+  tagline: text("tagline").notNull(),
+  director: text("director").notNull(),
+  role: text("role").notNull(),
+  phone: text("phone").notNull(),
+  landline: text("landline").notNull(),
+  email: text("email").notNull(),
+  site: text("site").notNull(),
+  address: text("address").notNull(),
+  cnpj: text("cnpj").notNull(),
+  crea: text("crea").notNull(),
+  hours: text("hours").notNull(),
+  defaultValidityDays: integer("default_validity_days").notNull().default(20),
+  defaultPaymentTerms: text("default_payment_terms").notNull(),
+  defaultDeliveryTime: text("default_delivery_time").notNull(),
+  defaultWarranty: text("default_warranty").notNull(),
+  proposalCounter: integer("proposal_counter").notNull().default(6),
+  osCounter: integer("os_counter").notNull().default(1),
+  termCounter: integer("term_counter").notNull().default(1),
   geminiApiKey: text("gemini_api_key"),
   geminiModels: jsonb("gemini_models").$type<string[]>().notNull().default([
     "gemini-2.5-flash",
     "gemini-2.5-pro",
     "gemini-2.0-flash",
-    "gemini-1.5-flash",
     "gemini-2.5-flash-lite",
+    "gemini-1.5-flash",
   ]),
-  openaiKey: text("openai_key"),
+  openaiApiKey: text("openai_api_key"),
   openaiBaseUrl: text("openai_base_url"),
   openaiModel: text("openai_model"),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-/* ------------------------------------------------------------------ */
-/* Clientes                                                            */
-/* ------------------------------------------------------------------ */
-
 export const clients = pgTable("clients", {
-  id: uuid("id").primaryKey().defaultRandom(),
+  id: text("id").primaryKey(),
   name: text("name").notNull(),
-  legalName: text("legal_name"),
-  cnpj: text("cnpj"),
+  company: text("company").notNull(),
   contactName: text("contact_name"),
-  phone: text("phone"),
   email: text("email"),
+  phone: text("phone"),
+  document: text("document"),
+  address: text("address"),
   city: text("city"),
   state: text("state"),
-  address: text("address"),
+  segment: text("segment"),
+  source: text("source"),
   notes: text("notes"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
-
-/* ------------------------------------------------------------------ */
-/* Catálogo de equipamentos e serviços                                 */
-/* ------------------------------------------------------------------ */
-
-export const catalogItems = pgTable("catalog_items", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  code: text("code").notNull().unique(),
-  description: text("description").notNull(),
-  brand: text("brand"),
-  segment: text("segment"),
-  category: text("category"),
-  unit: text("unit").notNull().default("UN"),
-  supplier: text("supplier"),
-  bdi: numeric("bdi", { mode: "number" }).notNull().default(0),
-  costPrice: numeric("cost_price", { mode: "number" }).notNull().default(0),
-  salePrice: numeric("sale_price", { mode: "number" }).notNull().default(0),
-  imageUrl: text("image_url"),
-  spec: text("spec"),
-  active: boolean("active").notNull().default(true),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
-
-/* ------------------------------------------------------------------ */
-/* Propostas                                                           */
-/* ------------------------------------------------------------------ */
-
-export const proposals = pgTable("proposals", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  number: text("number").notNull().unique(),
-  clientId: uuid("client_id")
-    .notNull()
-    .references(() => clients.id, { onDelete: "cascade" }),
-  clientName: text("client_name").notNull(),
-  contactName: text("contact_name"),
-  clientSegment: text("client_segment"),
-  type: text("type").notNull().default("completa"), // simples | completa | produtos_servicos
-  stage: text("stage").notNull().default("novo"), // novo | proposta | negociacao | ganho | perdido
-  status: text("status").notNull().default("ativo"), // ativo | arquivada
-  lostReason: text("lost_reason"),
-  value: numeric("value", { mode: "number" }).notNull().default(0),
-  monthlyValue: numeric("monthly_value", { mode: "number" }).notNull().default(0),
-  discount: numeric("discount", { mode: "number" }).notNull().default(0),
-  equipmentTotal: numeric("equipment_total", { mode: "number" }).notNull().default(0),
-  issueDate: date("issue_date").notNull(),
-  validUntil: date("valid_until").notNull(),
-  validityDays: integer("validity_days").notNull().default(15),
-  nextAction: text("next_action"),
-  nextActionDue: timestamp("next_action_due"),
-  lastActivityAt: timestamp("last_activity_at"),
-  location: text("location"),
-  priority: text("priority").notNull().default("normal"),
-  briefing: text("briefing"),
-  includeArt: boolean("include_art").notNull().default(false),
-  includeComodato: boolean("include_comodato").notNull().default(false),
-  paymentEntryPercent: integer("payment_entry_percent").notNull().default(40),
-  installments: integer("installments").notNull().default(12),
-  miscPercent: numeric("misc_percent", { mode: "number" }).notNull().default(6),
-  infraPercent: numeric("infra_percent", { mode: "number" }).notNull().default(8),
-  marginPercent: numeric("margin_percent", { mode: "number" }).notNull().default(18),
-  laborValue: numeric("labor_value", { mode: "number" }).notNull().default(0),
-  cameras: integer("cameras").notNull().default(0),
-  doors: integer("doors").notNull().default(0),
-  perimeter: numeric("perimeter", { mode: "number" }).notNull().default(0),
-  segment: text("segment"),
-  tags: jsonb("tags").$type<string[]>().notNull().default([]),
-  items: jsonb("items").$type<ProposalItem[]>().notNull().default([]),
-  blocks: jsonb("blocks").$type<ProposalBlock[]>().notNull().default([]),
-  revision: text("revision").notNull().default("R01"),
-  duplicatedFromId: uuid("duplicated_from_id"),
-  osId: uuid("os_id"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-export type ProposalItem = {
-  id: string;
-  catalogId?: string | null;
-  description: string;
-  spec?: string;
-  unit: string;
-  quantity: number;
-  unitPrice: number;
-  total: number;
-  group?: string;
-};
+export const catalogItems = pgTable("catalog_items", {
+  id: text("id").primaryKey(),
+  code: text("code").notNull(),
+  kind: text("kind").notNull().default("equipamento"),
+  category: text("category").notNull().default("CFTV"),
+  segment: text("segment").notNull().default("CFTV IP"),
+  brand: text("brand"),
+  model: text("model"),
+  description: text("description").notNull(),
+  spec: text("spec").notNull().default(""),
+  unit: text("unit").notNull().default("un"),
+  supplierPriceCents: integer("supplier_price_cents").notNull().default(0),
+  marginPct: doublePrecision("margin_pct").notNull().default(35),
+  priceCents: integer("price_cents").notNull().default(0),
+  warranty: text("warranty"),
+  leadTime: text("lead_time"),
+  imageUrl: text("image_url"),
+  tags: jsonb("tags").$type<string[]>().notNull().default([]),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
 
-export type ProposalBlock = {
-  id: string;
-  title: string;
-  body: string;
-};
+export const proposals = pgTable("proposals", {
+  id: text("id").primaryKey(),
+  number: text("number").notNull(),
+  type: text("type").notNull().default("completa"), // simples | completa | produtos_servicos
+  status: text("status").notNull().default("novo"), // novo | enviada | negociacao | ganho | perdido
+  archived: boolean("archived").notNull().default(false),
+  revision: integer("revision").notNull().default(1),
+  parentProposalId: text("parent_proposal_id"),
+  revisionGroupId: text("revision_group_id"),
+  clientId: text("client_id"),
+  clientName: text("client_name").notNull(),
+  contact: text("contact").notNull().default(""),
+  clientEmail: text("client_email").notNull().default(""),
+  site: text("site").notNull().default(""),
+  issuedAt: timestamp("issued_at").notNull().defaultNow(),
+  validityDays: integer("validity_days").notNull().default(15),
+  discountPct: doublePrecision("discount_pct").notNull().default(0),
+  items: jsonb("items").$type<ProposalItem[]>().notNull().default([]),
+  sections: jsonb("sections").$type<ProposalSection[]>().notNull().default([]),
+  paymentTerms: text("payment_terms").notNull().default(""),
+  deliveryTime: text("delivery_time").notNull().default(""),
+  warranty: text("warranty").notNull().default(""),
+  artIncluded: boolean("art_included").notNull().default(false),
+  subtotalCents: integer("subtotal_cents").notNull().default(0),
+  totalCents: integer("total_cents").notNull().default(0),
+  briefing: text("briefing"),
+  nextActionAt: timestamp("next_action_at"),
+  nextActionNote: text("next_action_note"),
+  sentAt: timestamp("sent_at"),
+  closedAt: timestamp("closed_at"),
+  lossReason: text("loss_reason"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
 
-/* ------------------------------------------------------------------ */
-/* Follow-ups / atividades do funil                                    */
-/* ------------------------------------------------------------------ */
-
-export const followUps = pgTable("follow_ups", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  proposalId: uuid("proposal_id")
-    .notNull()
-    .references(() => proposals.id, { onDelete: "cascade" }),
+export const activities = pgTable("activities", {
+  id: text("id").primaryKey(),
+  proposalId: text("proposal_id"),
+  proposalNumber: text("proposal_number"),
+  clientName: text("client_name").notNull(),
   title: text("title").notNull(),
-  detail: text("detail"),
   dueAt: timestamp("due_at").notNull(),
+  done: boolean("done").notNull().default(false),
   doneAt: timestamp("done_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
-/* ------------------------------------------------------------------ */
-/* Contratos (formalização das propostas)                              */
-/* ------------------------------------------------------------------ */
-
-export const contracts = pgTable("contracts", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  proposalId: uuid("proposal_id").references(() => proposals.id, { onDelete: "set null" }),
-  clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
-  kind: text("kind").notNull().default("fornecimento"), // fornecimento | servicos | manutencao
-  title: text("title").notNull(),
-  object: text("object"),
-  monthlyValue: numeric("monthly_value", { mode: "number" }).notNull().default(0),
-  indexCode: text("index_code").notNull().default("IPCA"),
-  startDate: date("start_date"),
-  nextAdjustment: date("next_adjustment"),
-  status: text("status").notNull().default("rascunho"), // rascunho | ativo | encerrado
-  document: jsonb("document").$type<{ title: string; body: string }[]>().notNull().default([]),
-  notes: text("notes"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
-
-/* ------------------------------------------------------------------ */
-/* Ordens de serviço                                                   */
-/* ------------------------------------------------------------------ */
-
 export const serviceOrders = pgTable("service_orders", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  number: text("number").notNull().unique(),
-  proposalId: uuid("proposal_id").references(() => proposals.id, { onDelete: "set null" }),
-  budgetProposalId: uuid("budget_proposal_id"),
-  clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+  id: text("id").primaryKey(),
+  number: text("number").notNull(),
+  kind: text("kind").notNull().default("corretiva"), // corretiva | preventiva | instalacao | vistoria | orcamento
+  status: text("status").notNull().default("aberta"), // aberta | agendada | execucao | aguardando_orcamento | aguardando_aprovacao | concluida | cancelada
+  priority: text("priority").notNull().default("normal"), // baixa | normal | alta | urgente
+  clientId: text("client_id"),
   clientName: text("client_name").notNull(),
-  contactName: text("contact_name"),
-  phone: text("phone"),
-  email: text("email"),
-  location: text("location"),
-  technician: text("technician"),
-  kind: text("kind").notNull().default("instalacao"),
-  priority: text("priority").notNull().default("normal"),
-  status: text("status").notNull().default("aberta"),
+  contact: text("contact").notNull().default(""),
+  phone: text("phone").notNull().default(""),
+  email: text("email").notNull().default(""),
+  site: text("site").notNull().default(""),
+  description: text("description").notNull().default(""),
+  diagnosis: text("diagnosis").notNull().default(""),
+  solution: text("solution").notNull().default(""),
+  technician: text("technician").notNull().default("Gabriel Cipriano"),
   scheduledAt: timestamp("scheduled_at"),
   startedAt: timestamp("started_at"),
   finishedAt: timestamp("finished_at"),
-  request: text("request"),
-  diagnosis: text("diagnosis"),
-  solution: text("solution"),
-  laborValue: numeric("labor_value", { mode: "number" }).notNull().default(0),
-  partsValue: numeric("parts_value", { mode: "number" }).notNull().default(0),
-  items: jsonb("items")
-    .$type<{ id: string; description: string; quantity: number; unit: string; unitPrice: number; total: number }[]>()
-    .notNull()
-    .default([]),
-  checklist: jsonb("checklist").$type<{ id: string; label: string; done: boolean }[]>().notNull().default([]),
-  notes: text("notes"),
+  laborCents: integer("labor_cents").notNull().default(0),
+  items: jsonb("items").$type<ServiceOrderItem[]>().notNull().default([]),
+  notes: text("notes").notNull().default(""),
+  clientSignature: text("client_signature").notNull().default(""),
+  originProposalId: text("origin_proposal_id"),
+  originProposalNumber: text("origin_proposal_number"),
+  budgetProposalId: text("budget_proposal_id"),
+  budgetProposalNumber: text("budget_proposal_number"),
+  budgetTotalCents: integer("budget_total_cents").notNull().default(0),
+  budgetIssuedAt: timestamp("budget_issued_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-/* ------------------------------------------------------------------ */
-/* Índices de reajuste (IPCA, IGP-M, ...) · fontes IBGE/FGV via BCB    */
-/* ------------------------------------------------------------------ */
-
-export const indexObservations = pgTable("index_observations", {
-  id: serial("id").primaryKey(),
-  indexCode: text("index_code").notNull(), // IPCA | IPC | IGP-M | IGP-DI | IPCA-15
-  referenceMonth: text("reference_month").notNull(), // 2026-09
-  value: numeric("value", { mode: "number" }).notNull(),
-  source: text("source").notNull().default("BCB/SGS"),
-  preview: boolean("preview").notNull().default(false),
-  savedAt: timestamp("saved_at").notNull().defaultNow(),
+export const contracts = pgTable("contracts", {
+  id: text("id").primaryKey(),
+  clientId: text("client_id"),
+  clientName: text("client_name").notNull(),
+  title: text("title").notNull(),
+  description: text("description"),
+  proposalId: text("proposal_id"),
+  proposalNumber: text("proposal_number"),
+  proposalRevision: integer("proposal_revision").notNull().default(1),
+  documentRevision: integer("document_revision").notNull().default(1),
+  hasDocument: boolean("has_document").notNull().default(true),
+  documentBody: text("document_body").notNull().default(""),
+  generationSource: text("generation_source").notNull().default("manual"),
+  monthlyCents: integer("monthly_cents").notNull().default(0),
+  contractKind: text("contract_kind").notNull().default("manutencao"), // manutencao | fornecimento
+  contractValueCents: integer("contract_value_cents").notNull().default(0),
+  startDate: timestamp("start_date").notNull().defaultNow(),
+  cycleMonths: integer("cycle_months").notNull().default(12),
+  indexName: text("index_name").notNull().default("IPCA"), // IPCA | IGP-M | INPC
+  status: text("status").notNull().default("rascunho"), // rascunho | ativo | encerrado
+  lastReadjustAt: timestamp("last_readjust_at"),
+  nextReadjustAt: timestamp("next_readjust_at"),
+  lastReadjustPct: doublePrecision("last_readjust_pct").notNull().default(0),
+  readjusts: jsonb("readjusts").$type<ContractReadjust[]>().notNull().default([]),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-export type Settings = typeof settings.$inferSelect;
-export type Client = typeof clients.$inferSelect;
-export type CatalogItem = typeof catalogItems.$inferSelect;
-export type Proposal = typeof proposals.$inferSelect;
-export type FollowUp = typeof followUps.$inferSelect;
-export type Contract = typeof contracts.$inferSelect;
-export type ServiceOrder = typeof serviceOrders.$inferSelect;
-export type IndexObservation = typeof indexObservations.$inferSelect;
+export const handoverTerms = pgTable("handover_terms", {
+  id: text("id").primaryKey(),
+  number: text("number").notNull(),
+  proposalId: text("proposal_id"),
+  proposalNumber: text("proposal_number"),
+  clientId: text("client_id"),
+  clientName: text("client_name").notNull(),
+  contact: text("contact").notNull().default(""),
+  site: text("site").notNull().default(""),
+  deliveredAt: timestamp("delivered_at").notNull().defaultNow(),
+  status: text("status").notNull().default("rascunho"), // rascunho | assinado
+  checklist: jsonb("checklist").$type<HandoverCheckItem[]>().notNull().default([]),
+  observations: text("observations").notNull().default(""),
+  technicalResponsible: text("technical_responsible").notNull().default("Gabriel Cipriano"),
+  clientSignature: text("client_signature").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
