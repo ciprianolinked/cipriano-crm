@@ -1,12 +1,10 @@
 @import "tailwindcss";
-@import "./document-fonts.css";
 
 @theme {
   --color-abyss: #050c18;
   --color-abyss2: #04121f;
   --color-navy: #0a192f;
   --color-navy2: #0d2039;
-  --color-navy3: #123054;
   --color-line: #1b3a5e;
   --color-signal: #00e5ff;
   --color-network: #2f80ff;
@@ -15,24 +13,37 @@
   --color-amber: #ffb020;
   --color-alarm: #ff3b5c;
   --color-armed: #35e39a;
+
   --font-display: "Space Grotesk", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "IBM Plex Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --doc-sans: "IBM Plex Sans", Arial, sans-serif;
+  --doc-mono: "IBM Plex Mono", monospace;
+  --doc-display: "Space Grotesk", Arial, sans-serif;
+  --doc-ink: #111827;
+  --doc-label: #243244;
+  --doc-accent: #005e70;
+}
+
 @layer base {
-  html {
-    -webkit-font-smoothing: antialiased;
-  }
   body {
-    background-color: #050c18;
     color: #c6d2e0;
     font-family: var(--font-sans);
+    background-color: #050c18;
+    background-image:
+      radial-gradient(1200px 600px at 80% -10%, rgba(0, 229, 255, 0.06), transparent 60%),
+      radial-gradient(900px 500px at 10% 100%, rgba(47, 128, 255, 0.05), transparent 60%);
+    min-height: 100vh;
   }
+
   ::selection {
-    background: rgba(0, 229, 255, 0.28);
-    color: #fff;
+    color: #ffffff;
+    background: #00e5ff47;
   }
+
   input,
   textarea,
   select {
@@ -43,124 +54,144 @@
 @layer components {
   .label-mono {
     font-family: var(--font-mono);
-    font-size: 9.5px;
     letter-spacing: 0.22em;
     text-transform: uppercase;
     color: #7d93ad;
+    font-size: 9.5px;
   }
+
   .card {
-    border: 1px solid rgba(27, 58, 94, 0.75);
-    background: linear-gradient(180deg, rgba(13, 32, 57, 0.82), rgba(5, 12, 24, 0.9));
+    background: linear-gradient(#0d2039d1, #050c18e6);
+    border: 1px solid #1b3a5ebf;
     border-radius: 14px;
   }
+
   .field {
-    width: 100%;
+    color: #e8eff7;
+    background: #04121fd9;
+    border: 1px solid #1b3a5ee6;
     border-radius: 8px;
-    border: 1px solid rgba(27, 58, 94, 0.9);
-    background: rgba(4, 18, 31, 0.85);
+    outline: none;
+    width: 100%;
     padding: 8px 10px;
     font-size: 13px;
-    color: #e8eff7;
-    outline: none;
+    transition: border-color 0.16s, box-shadow 0.16s;
   }
+
   .field:focus {
-    border-color: rgba(0, 229, 255, 0.7);
-    box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.12);
+    border-color: #00e5ffb3;
+    box-shadow: 0 0 0 3px #00e5ff1f;
   }
+
   .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
+    color: #e4eaf2;
+    cursor: pointer;
+    background: #0d2039b3;
+    border: 1px solid #1b3a5ee6;
     border-radius: 9px;
-    border: 1px solid rgba(27, 58, 94, 0.9);
-    background: rgba(13, 32, 57, 0.7);
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
     padding: 9px 14px;
     font-size: 12.5px;
     font-weight: 500;
-    color: #e4eaf2;
-    transition: all 0.16s ease;
-    cursor: pointer;
+    transition: all 0.16s;
+    display: inline-flex;
   }
+
   .btn:hover {
-    border-color: rgba(0, 229, 255, 0.55);
-    color: #fff;
-    background: rgba(18, 48, 84, 0.85);
+    color: #ffffff;
+    background: #123054d9;
+    border-color: #00e5ff8c;
   }
+
   .btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
   }
+
   .btn-primary {
-    border-color: transparent;
+    color: #04121f;
     background: linear-gradient(135deg, #00e5ff, #2f80ff);
-    color: #04121f;
+    border-color: transparent;
     font-weight: 600;
-    box-shadow: 0 8px 24px -12px rgba(0, 229, 255, 0.65);
+    box-shadow: 0 8px 24px -12px #00e5ffa6;
   }
+
   .btn-primary:hover {
-    background: linear-gradient(135deg, #4df0ff, #4f94ff);
     color: #04121f;
+    background: linear-gradient(135deg, #4df0ff, #4f94ff);
+    border-color: transparent;
   }
+
   .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border-radius: 999px;
-    border: 1px solid rgba(27, 58, 94, 0.9);
-    padding: 3px 9px;
     font-family: var(--font-mono);
-    font-size: 9.5px;
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: #9fb2c7;
+    border: 1px solid #1b3a5ee6;
+    border-radius: 999px;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    font-size: 9.5px;
+    display: inline-flex;
   }
 }
 
 .scroll-thin::-webkit-scrollbar {
-  height: 8px;
   width: 8px;
+  height: 8px;
 }
+
 .scroll-thin::-webkit-scrollbar-thumb {
   background: #1b3a5e;
   border-radius: 999px;
 }
+
 .scroll-thin::-webkit-scrollbar-track {
   background: transparent;
 }
 
 @media print {
   body {
-    background: #fff !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #111827 !important;
   }
+
   .no-print {
     display: none !important;
   }
+
   .print-area {
-    position: static !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    width: 210mm !important;
     margin: 0 !important;
     padding: 0 !important;
-    box-shadow: none !important;
-    width: 210mm !important;
+    position: static !important;
     overflow: visible !important;
-    border: 0 !important;
-    background: #fff !important;
-    border-radius: 0 !important;
   }
+
   .print-area > div {
     width: 210mm !important;
     margin: 0 !important;
   }
+
   .cip-doc {
     page-break-after: auto;
-    overflow: visible !important;
     box-shadow: none !important;
     border-radius: 0 !important;
     width: 210mm !important;
     min-height: 0 !important;
+    overflow: visible !important;
   }
+
   .cip-sec,
   .cip-table tr,
   .cip-totals,
@@ -170,27 +201,30 @@
     break-inside: avoid;
     page-break-inside: avoid;
   }
+
   .cip-table thead {
     display: table-header-group;
   }
-  /* Rodapé profissional repetido em todas as folhas impressas. */
+
   .cip-body {
     padding-bottom: 20mm !important;
   }
+
   .cip-foot {
     position: fixed;
+    bottom: 0;
     left: 0;
     right: 0;
-    bottom: 0;
+    background: #ffffff !important;
     width: 210mm !important;
     height: 15mm !important;
     margin: 0 !important;
     padding-top: 3mm !important;
-    background: #fff !important;
     font-size: 10.5px !important;
   }
+
   @page {
     size: A4;
-    margin: 10mm 0 19mm 0;
+    margin: 10mm 0 19mm;
   }
 }

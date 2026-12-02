@@ -1,49 +1,10 @@
 # Módulo de Ordens de Serviço (OS)
 
-## Fluxo
+O módulo **Ordens de Serviço** (`/os`, `/os/[id]` e `/api/service-orders`) controla a operação técnica em campo integrada ao fluxo comercial de propostas.
 
-1. **Abrir a OS** em `/os/nova`: cliente (do cadastro ou manual), tipo, prioridade, técnico, agenda,
-   solicitação, diagnóstico, solução, peças do catálogo e mão de obra.
-   A OS pode nascer de uma proposta (`originProposalId`), herdando cliente, local e itens
-   **apenas como checklist** (`billable: false`), sem cobrança duplicada. Se esquecido, o vínculo
-   pode ser feito depois no card "Proposta de origem" do editor.
-2. **Executar** em `/os/[id]`: checklist com conferência, laudo técnico, PDF A4 e impressão.
-   Datas de início/conclusão acompanham o status.
-3. **Gerar orçamento** quando houver peças cobráveis ou mão de obra:
-   `POST /api/service-orders/[id]/budget` cria uma **proposta comercial** com peças + mão de obra
-   e grava o vínculo nos dois lados:
-   - OS: `budget_proposal_id`, `budget_proposal_number`, `budget_total_cents`, `budget_issued_at`;
-   - Proposta: `briefing.osId` e `briefing.osNumber`.
-4. **Corrigir**: o botão “Corrigir orçamento” abre `/propostas/[id]`. Ao salvar a proposta, o
-   `PATCH /api/proposals/[id]` atualiza o valor da OS automaticamente.
-5. **Reescrever com IA**: o editor tem o botão "Refinar com IA" sobre o laudo técnico; reescreve
-   solicitação, diagnóstico, solução e observações em linguagem formal preservando fatos e números.
-   A IA roda apenas com `OPENAI_API_KEY` configurada; sem ela o botão devolve mensagem clara e
-   preserva os textos originais.
-6. **Nova versão**: `POST .../budget { regenerate: true }` cria a próxima revisão do orçamento
-   (mesmo `revisionGroupId`, `revision + 1`) e revincula a OS à versão nova.
-7. **Desvincular** (`DELETE .../budget`) e **excluir a OS** preservam a proposta de orçamento.
-
-## Números
-
-- OS: `OS-AAAA-0001`, sequencial, calculado pela maior numeração existente.
-- Orçamento: usa a numeração normal de propostas (`CTS-AAAA-0000`), respeitando exclusões.
-
-## Regras
-
-- A OS nunca envia nada ao cliente sozinha.
-- Itens com “cobrar” desmarcado entram no checklist e ficam fora do orçamento.
-- Orçamento sem nenhum valor cobrável é bloqueado com mensagem orientando o preenchimento.
-- Os status `aberta`/`aguardando_orcamento` passam a `aguardando_aprovacao` quando o orçamento é emitido.
-
-## Arquivos
-
-- `src/db/schema.ts` — tabela `service_orders` e tipo `ServiceOrderItem`.
-- `src/lib/service-orders.ts` — tipos/status, totais, numeração e `buildBudgetDraft`.
-- `src/app/api/service-orders/route.ts` — listar e criar.
-- `src/app/api/service-orders/[id]/route.ts` — ler, editar, excluir.
-- `src/app/api/service-orders/[id]/budget/route.ts` — gerar/reaproveitar/nova versão/desvincular.
-- `src/app/os/page.tsx`, `/os/nova`, `/os/[id]` — lista, formulário e editor.
-- `src/components/os/*` — manager, formulário, documento e editor.
-- `src/lib/pdf-documents.ts` — `renderServiceOrderPdf`.
-- `public/neon-setup.sql` e `src/lib/db-migrations.ts` — criação idempotente (14 tabelas).
+## Fluxo operacional
+1. **Abertura da OS**: manualmente em `/os` ou diretamente a partir de uma proposta em `/propostas/[id]` (botão **Gerar OS**), vinculando `originProposalId` / `originProposalNumber`.
+2. **Ciclo de status**: `Aberta` → `Agendada` → `Em execução` → `Aguardando orçamento` → `Aguardando aprovação` → `Concluída` / `Cancelada`.
+3. **Execução em campo**: registro de diagnóstico técnico, solução aplicada, técnico responsável, peças/materiais, mão de obra e assinatura do cliente.
+4. **Orçamento vinculado automático**: quando a OS exige peças ou serviços extras, o botão **Gerar orçamento vinculado** (`POST /api/service-orders/[id]`) cria automaticamente uma proposta comercial (`CTS-AAAA-NNNN`) vinculada à OS (`budgetProposalId`).
+5. **PDF A4 Timbrado**: impressão oficial com cabeçalho navy Cipriano, CREA-SP, CNPJ e assinatura de conferência.
