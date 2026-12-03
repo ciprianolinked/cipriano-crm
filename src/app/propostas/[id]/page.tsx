@@ -4,6 +4,18 @@ import React, { useEffect, useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  closestCorners,
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
   ArrowLeft,
   Download,
   Printer,
@@ -26,6 +38,7 @@ import {
 } from "lucide-react";
 import { LetterheadDoc, type LetterheadSettings } from "@/components/LetterheadDoc";
 import { CatalogPickerRow } from "@/components/CatalogPickerRow";
+import { SortableProposalRow } from "@/components/SortableProposalRow";
 import {
   formatBRL,
   formatReais,
@@ -38,30 +51,21 @@ import {
 } from "@/lib/format";
 import { READY_BLOCK_LIBRARY, DEFAULT_MATRIX_ROWS } from "@/lib/clauses";
 import { matchesQuery, findCatalogMatch } from "@/lib/search";
+import {
+  buildScopeGroups,
+  defaultScopeOf,
+  duplicateProposalItem,
+  insertProposalItem,
+  moveProposalItem,
+  replaceProposalItem,
+  PROPOSAL_SEGMENTS,
+} from "@/lib/proposal-items";
 import type { ProposalItem, ProposalSection, ProposalImage } from "@/db/schema";
 
-function defaultScopeOf(item: ProposalItem): string {
-  return (
-    item.scope?.trim() ||
-    (item.kind === "servico" ? "Projeto e Serviços Técnicos" : "Equipamentos e Infraestrutura")
-  );
-}
-
-function buildScopeGroups(items: ProposalItem[]): Array<{
-  scope: string;
-  items: Array<{ item: ProposalItem; index: number }>;
-}> {
-  const groups: Array<{ scope: string; items: Array<{ item: ProposalItem; index: number }> }> = [];
-  items.forEach((item, index) => {
-    const scopeName = defaultScopeOf(item);
-    let group = groups.find((g) => g.scope === scopeName);
-    if (!group) {
-      group = { scope: scopeName, items: [] };
-      groups.push(group);
-    }
-    group.items.push({ item, index });
-  });
-  return groups;
+function newProposalItemId(): string {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `item-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 interface ProposalDetail {
@@ -132,16 +136,6 @@ interface CatalogOption {
   imageUrl: string | null;
 }
 
-const PROPOSAL_SEGMENTS = [
-  "CFTV IP",
-  "Controle de Acesso",
-  "Rede e Infraestrutura",
-  "Energia e Proteção",
-  "Alarme e Perímetro",
-  "Projeto e Serviços Técnicos",
-  "Manutenção Mensal",
-];
-
 function renderFormattedBody(body: string) {
   const lines = body.split("\n").map((l) => l.trim()).filter(Boolean);
   return (
@@ -186,9 +180,18 @@ export default function ProposalDetailPage({
   const [reanalyzing, setReanalyzing] = useState(false);
   const [refreshingCatalog, setRefreshingCatalog] = useState(false);
 
-  // Catalog picker modal
+  // Seletor do catálogo: inclusão independente ou substituição de uma linha existente.
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogQuery, setCatalogQuery] = useState("");
+  const [replacementItemId, setReplacementItemId] = useState<string | null>(null);
+  const [catalogScope, setCatalogScope] = useState("__product__");
+  const [customCatalogScope, setCustomCatalogScope] = useState("");
+  const [catalogStatus, setCatalogStatus] = useState("");
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const dragSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
 
   // Image input
   const [newImgUrl, setNewImgUrl] = useState("");
@@ -256,6 +259,58 @@ export default function ProposalDetailPage({
     setDirty(true);
   }
 
+  function openCatalogForAdd(scope?: string) {
+    setReplacementItemId(null);
+    setCatalogScope(scope ?? "__product__");
+    setCustomCatalogScope("");
+    setCatalogStatus("");
+    setCatalogQuery("");
+    setCatalogQty({});
+    setOpenCatalogDetail(null);
+    setCatalogOpen(true);
+  }
+
+  function openCatalogForReplacement(item: ProposalItem) {
+    setReplacementItemId(item.id);
+    setCatalogStatus("");
+    setCatalogQuery("");
+    setCatalogQty({});
+    setOpenCatalogDetail(null);
+    setCatalogOpen(true);
+  }
+
+  function closeCatalog() {
+    setCatalogOpen(false);
+    setReplacementItemId(null);
+  }
+
+  function handleDragStart(event: DragStartEvent) {
+    setActiveDragId(String(event.active.id));
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    setActiveDragId(null);
+    if (!proposal || !event.over || event.active.id === event.over.id) return;
+
+    const activeRect = event.active.rect.current.translated;
+    const targetRect = event.over.rect;
+    const placement = activeRect
+      ? activeRect.top + activeRect.height / 2 >= targetRect.top + targetRect.height / 2
+        ? "after"
+        : "before"
+      : event.delta.y >= 0 ? "after" : "before";
+    const reordered = moveProposalItem(
+      proposal.items,
+      String(event.active.id),
+      String(event.over.id),
+      placement
+    );
+    if (reordered !== proposal.items) {
+      updateField("items", reordered);
+      notify("Produto movido. Salve a proposta para manter a nova ordem.");
+    }
+  }
+
   function updateSection(idx: number, patch: Partial<ProposalSection>) {
     if (!proposal) return;
     const next = [...proposal.sections];
@@ -294,7 +349,11 @@ export default function ProposalDetailPage({
         });
         setDirty(false);
         notify("Alterações salvas com sucesso.");
+      } else {
+        notify("Não foi possível salvar. As alterações continuam no editor; tente novamente.");
       }
+    } catch {
+      notify("Falha de conexão ao salvar. As alterações continuam no editor; tente novamente.");
     } finally {
       setSaving(false);
     }
@@ -615,14 +674,24 @@ export default function ProposalDetailPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  /** Reordena um item da proposta (dentro ou entre segmentos). */
-  function moveItem(index: number, dir: -1 | 1) {
+  /** Alternativa pelas setas: move apenas dentro do mesmo segmento. */
+  function moveItem(item: ProposalItem, dir: -1 | 1) {
     if (!proposal) return;
-    const target = index + dir;
-    if (target < 0 || target >= proposal.items.length) return;
-    const next = [...proposal.items];
-    [next[index], next[target]] = [next[target], next[index]];
+    const group = buildScopeGroups(proposal.items).find((candidate) => candidate.scope === defaultScopeOf(item));
+    const index = group?.items.findIndex((row) => row.item.id === item.id) ?? -1;
+    const neighbor = group?.items[index + dir]?.item;
+    if (!neighbor) return;
+    updateField(
+      "items",
+      moveProposalItem(proposal.items, item.id, neighbor.id, dir === -1 ? "before" : "after")
+    );
+  }
+
+  function duplicateItem(item: ProposalItem) {
+    if (!proposal) return;
+    const next = duplicateProposalItem(proposal.items, item.id, newProposalItemId());
     updateField("items", next);
+    notify("Item duplicado em uma nova linha. Salve a proposta para manter a alteração.");
   }
 
   /** Reordena um segmento inteiro (bloco de produtos) na proposta. */
@@ -843,8 +912,14 @@ export default function ProposalDetailPage({
   const installmentReais = totalReais / installments;
   const stageMeta = getStageMeta(proposal.status);
 
-  // Group items by scope for Section "Lista de Equipamentos e Serviços"
+  // A ordem dos segmentos vem da primeira ocorrência de cada grupo na lista salva.
   const scopeGroups = buildScopeGroups(proposal.items);
+  const replacementItem = replacementItemId
+    ? proposal.items.find((item) => item.id === replacementItemId) ?? null
+    : null;
+  const availableCatalogScopes = Array.from(
+    new Set([...scopeGroups.map((group) => group.scope), ...PROPOSAL_SEGMENTS])
+  );
 
   const isMaintenanceDoc =
     proposal.sections.some((s) => s.id === "inventario" || s.id === "reajuste") ||
@@ -1113,7 +1188,7 @@ export default function ProposalDetailPage({
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setCatalogOpen(true)}
+                            onClick={() => openCatalogForAdd()}
                             className="rounded-lg bg-[#0A192F] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#123054]"
                           >
                             + Catálogo ERP
@@ -1144,7 +1219,7 @@ export default function ProposalDetailPage({
                           <div className="mt-3 flex flex-wrap justify-center gap-2">
                             <button
                               type="button"
-                              onClick={() => setCatalogOpen(true)}
+                              onClick={() => openCatalogForAdd()}
                               className="rounded-lg bg-[#0A192F] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#123054]"
                             >
                               + Abrir catálogo
@@ -1162,18 +1237,54 @@ export default function ProposalDetailPage({
                           </div>
                         </div>
                       )}
+                      {scopeGroups.length > 0 && (
+                        <p className="no-print text-[11px] text-slate-500">
+                          Arraste pelo ícone de pontos para colocar o produto em qualquer posição ou outro segmento.
+                          Você também pode duplicar ou substituir cada linha. Salve para manter as alterações.
+                        </p>
+                      )}
+                      <DndContext
+                        sensors={dragSensors}
+                        collisionDetection={closestCorners}
+                        onDragStart={handleDragStart}
+                        onDragCancel={() => setActiveDragId(null)}
+                        onDragEnd={handleDragEnd}
+                        accessibility={{
+                          screenReaderInstructions: {
+                            draggable: "Pressione espaço para selecionar o produto, use as setas para movê-lo e pressione espaço para soltar. Escape cancela.",
+                          },
+                          announcements: {
+                            onDragStart: ({ active }) => `Produto ${proposal.items.find((item) => item.id === active.id)?.desc ?? "selecionado"} pronto para mover.`,
+                            onDragOver: ({ over }) => over ? `Sobre ${proposal.items.find((item) => item.id === over.id)?.desc ?? "outro produto"}.` : "Fora de uma posição válida.",
+                            onDragEnd: ({ over }) => over ? "Produto solto. Salve a proposta para manter a ordem." : "Produto mantido na posição original.",
+                            onDragCancel: () => "Movimentação cancelada.",
+                          },
+                        }}
+                      >
+                        <SortableContext
+                          items={scopeGroups.flatMap((group) => group.items.map(({ item }) => item.id))}
+                          strategy={verticalListSortingStrategy}
+                        >
                       {scopeGroups.map((grp) => {
                         const groupSubtotal = grp.items.reduce(
                           (s, { item }) => s + item.qty * item.price,
                           0
                         );
                         return (
-                            <div key={grp.scope} className="overflow-hidden rounded-lg border border-slate-200">
+                            <div key={grp.scope} className="overflow-x-auto rounded-lg border border-slate-200">
                             <div className="flex items-center justify-between gap-2 bg-[#0A192F] px-3 py-1.5">
                               <span className="font-display text-[11px] font-semibold text-white">
                                 {grp.scope}
                               </span>
                               <div className="no-print flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openCatalogForAdd(grp.scope)}
+                                  className="mr-1 rounded px-2 py-1 text-[10px] text-cyan-200 transition hover:bg-white/15 hover:text-white"
+                                  aria-label={`Adicionar produto ao segmento ${grp.scope}`}
+                                >
+                                  + produto
+                                </button>
                                 <button
                                   type="button"
                                   title="Mover segmento para cima"
@@ -1192,7 +1303,7 @@ export default function ProposalDetailPage({
                                 </button>
                               </div>
                             </div>
-                            <table className="cip-table w-full border-collapse text-[11px]">
+                            <table className="cip-table w-full min-w-[680px] border-collapse text-[11px] print:min-w-0">
                               <thead>
                                 <tr className="border-b border-slate-200 bg-slate-100 text-left font-mono text-[9px] uppercase tracking-wider text-slate-600">
                                   <th className="px-2.5 py-2">Descrição / especificação</th>
@@ -1204,151 +1315,61 @@ export default function ProposalDetailPage({
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-200">
-                                {grp.items.map(({ item, index }) => (
-                                  <tr key={item.id}>
-                                    <td className="px-2.5 py-2">
-                                      <div className="flex items-start gap-2.5">
-                                        {item.showImage !== false && item.imageUrl ? (
-                                          // eslint-disable-next-line @next/next/no-img-element
-                                          <img
-                                            src={item.imageUrl}
-                                            alt={item.desc}
-                                            className="h-12 w-12 shrink-0 rounded border border-slate-200 bg-white object-contain p-0.5"
-                                          />
-                                        ) : (
-                                          <div className="no-print flex h-12 w-12 shrink-0 items-center justify-center rounded border border-dashed border-slate-300 text-slate-300">
-                                            <ImageIcon className="h-4 w-4" />
-                                          </div>
-                                        )}
-                                        <div className="min-w-0">
-                                          <div className="font-semibold text-slate-900">
-                                            {item.desc}
-                                          </div>
-                                          {item.spec && (
-                                            <div className="mt-0.5 text-[10px] leading-snug text-slate-600">
-                                              {item.spec}
-                                            </div>
-                                          )}
-                                        </div>
-                                      </div>
-                                    </td>
-                                    <td className="px-2 py-2 text-center font-mono text-slate-700">
-                                      {item.unit}
-                                    </td>
-                                    <td className="px-2 py-2 text-center font-mono">
-                                      <input
-                                        type="number"
-                                        min={1}
-                                        value={item.qty}
-                                        onChange={(e) => {
-                                          const next = [...proposal.items];
-                                          next[index] = {
-                                            ...next[index],
-                                            qty: Math.max(1, Number(e.target.value)),
-                                          };
-                                          updateField("items", next);
-                                        }}
-                                        className="no-print w-14 rounded border border-slate-200 px-1 py-0.5 text-center font-mono text-[11px] text-slate-900"
-                                      />
-                                      <span className="hidden print:inline">{item.qty}</span>
-                                    </td>
-                                    <td className="px-2.5 py-2 text-right font-mono">
-                                      <input
-                                        type="number"
-                                        step="0.01"
-                                        value={item.price}
-                                        onChange={(e) => {
-                                          const next = [...proposal.items];
-                                          next[index] = {
-                                            ...next[index],
-                                            price: Number(e.target.value),
-                                          };
-                                          updateField("items", next);
-                                        }}
-                                        className="no-print w-24 rounded border border-slate-200 px-1.5 py-0.5 text-right font-mono text-[11px] text-slate-900"
-                                      />
-                                      <span className="hidden print:inline">
-                                        {formatReais(item.price)}
-                                      </span>
-                                    </td>
-                                    <td className="px-2.5 py-2 text-right font-mono font-semibold text-slate-900">
-                                      {formatReais(item.qty * item.price)}
-                                    </td>
-                                    {/* Ações rápidas por item (fora da impressão) */}
-                                    <td className="no-print w-28 px-1 py-2 text-right">
-                                      <div className="flex items-center justify-end gap-0.5">
-                                        <button
-                                          type="button"
-                                          title="Mover item para cima"
-                                          onClick={() => moveItem(index, -1)}
-                                          className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                                        >
-                                          <ArrowUp className="h-3.5 w-3.5" />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          title="Mover item para baixo"
-                                          onClick={() => moveItem(index, 1)}
-                                          className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                                        >
-                                          <ArrowDown className="h-3.5 w-3.5" />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          title={
-                                            item.showImage !== false
-                                              ? "Ocultar imagem deste item no documento"
-                                              : "Mostrar imagem deste item no documento"
-                                          }
-                                          disabled={!item.imageUrl}
-                                          onClick={() => {
-                                            const next = [...proposal.items];
-                                            next[index] = {
-                                              ...next[index],
-                                              showImage: item.showImage === false,
-                                            };
-                                            updateField("items", next);
-                                          }}
-                                          className={`rounded p-1 transition ${
-                                            item.imageUrl && item.showImage !== false
-                                              ? "text-[#005e70] hover:bg-[#005e70]/10"
-                                              : "text-slate-400 hover:bg-slate-100"
-                                          } disabled:opacity-30`}
-                                        >
-                                          <ImageIcon className="h-4 w-4" />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          title="Remover este item da proposta"
-                                          onClick={() =>
-                                            updateField(
-                                              "items",
-                                              proposal.items.filter((_, i) => i !== index)
-                                            )
-                                          }
-                                          className="rounded p-1 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
-                                        >
-                                          <Trash2 className="h-4 w-4" />
-                                        </button>
-                                      </div>
-                                    </td>
-                                  </tr>
+                                {grp.items.map(({ item, index }, groupIndex) => (
+                                  <SortableProposalRow
+                                    key={item.id}
+                                    item={item}
+                                    canMoveUp={groupIndex > 0}
+                                    canMoveDown={groupIndex < grp.items.length - 1}
+                                    onQuantityChange={(quantity) => {
+                                      const next = [...proposal.items];
+                                      next[index] = { ...next[index], qty: quantity };
+                                      updateField("items", next);
+                                    }}
+                                    onPriceChange={(price) => {
+                                      const next = [...proposal.items];
+                                      next[index] = { ...next[index], price };
+                                      updateField("items", next);
+                                    }}
+                                    onMoveUp={() => moveItem(item, -1)}
+                                    onMoveDown={() => moveItem(item, 1)}
+                                    onDuplicate={() => duplicateItem(item)}
+                                    onReplace={() => openCatalogForReplacement(item)}
+                                    onToggleImage={() => {
+                                      const next = [...proposal.items];
+                                      next[index] = { ...next[index], showImage: item.showImage === false };
+                                      updateField("items", next);
+                                    }}
+                                    onRemove={() =>
+                                      updateField("items", proposal.items.filter((row) => row.id !== item.id))
+                                    }
+                                  />
                                 ))}
                               </tbody>
                               <tfoot>
                                 <tr className="border-t border-slate-200 bg-slate-50 font-mono text-[10.5px]">
-                                  <td colSpan={5} className="px-2.5 py-1.5 text-right text-slate-600">
+                                  <td colSpan={4} className="px-2.5 py-1.5 text-right text-slate-600">
                                     Subtotal · {grp.scope}
                                   </td>
                                   <td className="px-2.5 py-1.5 text-right font-bold text-slate-900">
                                     {formatReais(groupSubtotal)}
                                   </td>
+                                  <td className="no-print" />
                                 </tr>
                               </tfoot>
                             </table>
                           </div>
                         );
                       })}
+                        </SortableContext>
+                        <DragOverlay className="no-print">
+                          {activeDragId ? (
+                            <div className="rounded-lg border border-[#00bfd2] bg-white px-4 py-3 text-xs font-semibold text-[#04121F] shadow-xl">
+                              {proposal.items.find((item) => item.id === activeDragId)?.desc ?? "Produto"}
+                            </div>
+                          ) : null}
+                        </DragOverlay>
+                      </DndContext>
                     </div>
                   )}
 
@@ -1616,38 +1637,97 @@ export default function ProposalDetailPage({
               );
             })}
 
-            {/* Fallback table if proposal had legacy sections without items/totals blocks */}
+            {/* Propostas antigas sem bloco de itens também recebem as ações diretamente na tabela. */}
             {!hasItemsSection && proposal.items.length > 0 && (
               <section className="cip-sec">
                 <h3 className="border-b border-slate-200 pb-1 font-display text-sm font-bold text-[#04121F]">
                   Planilha Comercial e Investimento
                 </h3>
-                <table className="cip-table mt-2.5 w-full border-collapse text-[11px]">
-                  <thead>
-                    <tr className="bg-[#0A192F] text-left font-mono text-[9px] uppercase text-white">
-                      <th className="px-2.5 py-2">Item</th>
-                      <th className="px-2 py-2 text-center">Qtd</th>
-                      <th className="px-2.5 py-2 text-right">Unitário</th>
-                      <th className="px-2.5 py-2 text-right">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {proposal.items.map((item) => (
-                      <tr key={item.id}>
-                        <td className="px-2.5 py-2 font-medium text-slate-900">{item.desc}</td>
-                        <td className="px-2 py-2 text-center font-mono">
-                          {item.qty} {item.unit}
-                        </td>
-                        <td className="px-2.5 py-2 text-right font-mono">
-                          {formatReais(item.price)}
-                        </td>
-                        <td className="px-2.5 py-2 text-right font-mono font-bold">
-                          {formatReais(item.qty * item.price)}
-                        </td>
-                      </tr>
+                <p className="no-print mt-2 text-[11px] text-slate-500">
+                  Arraste pelo ícone de pontos para reordenar ou mover o produto a outro segmento. Salve para manter as alterações.
+                </p>
+                <DndContext
+                  sensors={dragSensors}
+                  collisionDetection={closestCorners}
+                  onDragStart={handleDragStart}
+                  onDragCancel={() => setActiveDragId(null)}
+                  onDragEnd={handleDragEnd}
+                  accessibility={{
+                    screenReaderInstructions: {
+                      draggable: "Pressione espaço para selecionar, use as setas para mover e espaço para soltar. Escape cancela.",
+                    },
+                  }}
+                >
+                  <SortableContext
+                    items={scopeGroups.flatMap((group) => group.items.map(({ item }) => item.id))}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    {scopeGroups.map((group) => (
+                      <div key={group.scope} className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
+                        <div className="flex items-center justify-between bg-[#0A192F] px-3 py-1.5 text-[11px] font-semibold text-white">
+                          <span>{group.scope}</span>
+                          <button
+                            type="button"
+                            onClick={() => openCatalogForAdd(group.scope)}
+                            aria-label={`Adicionar produto ao segmento ${group.scope}`}
+                            className="no-print rounded px-2 py-1 text-cyan-200 hover:bg-white/15"
+                          >
+                            + produto
+                          </button>
+                        </div>
+                        <table className="cip-table w-full min-w-[680px] border-collapse text-[11px] print:min-w-0">
+                          <thead>
+                            <tr className="border-b border-slate-200 bg-slate-100 text-left font-mono text-[9px] uppercase text-slate-600">
+                              <th className="px-2.5 py-2">Descrição / especificação</th>
+                              <th className="px-2 py-2 text-center">Un.</th>
+                              <th className="px-2 py-2 text-center">Qtd.</th>
+                              <th className="px-2.5 py-2 text-right">Unitário</th>
+                              <th className="px-2.5 py-2 text-right">Total</th>
+                              <th className="no-print px-1 py-2" />
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {group.items.map(({ item, index }, groupIndex) => (
+                              <SortableProposalRow
+                                key={item.id}
+                                item={item}
+                                canMoveUp={groupIndex > 0}
+                                canMoveDown={groupIndex < group.items.length - 1}
+                                onQuantityChange={(quantity) => {
+                                  const next = [...proposal.items];
+                                  next[index] = { ...next[index], qty: quantity };
+                                  updateField("items", next);
+                                }}
+                                onPriceChange={(price) => {
+                                  const next = [...proposal.items];
+                                  next[index] = { ...next[index], price };
+                                  updateField("items", next);
+                                }}
+                                onMoveUp={() => moveItem(item, -1)}
+                                onMoveDown={() => moveItem(item, 1)}
+                                onDuplicate={() => duplicateItem(item)}
+                                onReplace={() => openCatalogForReplacement(item)}
+                                onToggleImage={() => {
+                                  const next = [...proposal.items];
+                                  next[index] = { ...next[index], showImage: item.showImage === false };
+                                  updateField("items", next);
+                                }}
+                                onRemove={() => updateField("items", proposal.items.filter((row) => row.id !== item.id))}
+                              />
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     ))}
-                  </tbody>
-                </table>
+                  </SortableContext>
+                  <DragOverlay className="no-print">
+                    {activeDragId ? (
+                      <div className="rounded-lg border border-[#00bfd2] bg-white px-4 py-3 text-xs font-semibold text-[#04121F] shadow-xl">
+                        {proposal.items.find((item) => item.id === activeDragId)?.desc ?? "Produto"}
+                      </div>
+                    ) : null}
+                  </DragOverlay>
+                </DndContext>
               </section>
             )}
 
@@ -2226,7 +2306,7 @@ export default function ProposalDetailPage({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setCatalogOpen(true)}
+                    onClick={() => openCatalogForAdd()}
                     className="btn btn-primary py-1.5 text-xs"
                   >
                     <Package className="h-3.5 w-3.5" />
@@ -2920,18 +3000,67 @@ export default function ProposalDetailPage({
         </div>
       )}
 
-      {/* Catalog Modal for Editor */}
+      {/* Seletor do catálogo: inclusão ou substituição sem alterar a ordem */}
       {catalogOpen && (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="catalog-picker-title"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") closeCatalog();
+          }}
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
           <div className="card flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-line/60 px-5 py-3.5">
-              <h3 className="font-display text-base font-bold text-white">
-                Incluir item do catálogo ERP ({catalog.length} itens)
-              </h3>
-              <button type="button" onClick={() => setCatalogOpen(false)} className="btn p-1.5">
+              <div>
+                <h3 id="catalog-picker-title" className="font-display text-base font-bold text-white">
+                  {replacementItemId ? "Substituir produto pelo catálogo" : "Incluir produtos do catálogo"}
+                </h3>
+                <p className="mt-0.5 text-[11px] text-steel">{catalog.length} itens disponíveis</p>
+              </div>
+              <button type="button" onClick={closeCatalog} aria-label="Fechar catálogo" className="btn p-1.5">
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {replacementItemId ? (
+              <div className="border-b border-line/60 bg-signal/[0.05] px-5 py-3 text-xs text-silver">
+                <div>
+                  Substituindo <strong className="text-white">{replacementItem?.desc ?? "item não encontrado"}</strong>
+                  {replacementItem && <> no segmento <strong className="text-signal">{defaultScopeOf(replacementItem)}</strong></>}.
+                </div>
+                <p className="mt-1 text-[11px] text-steel">
+                  A posição, o segmento, a quantidade e o markup/BDI individuais são mantidos; a quantidade pode ser ajustada abaixo.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2 border-b border-line/60 px-5 py-3">
+                <label htmlFor="catalog-destination" className="label-mono text-signal">Segmento de destino</label>
+                <select
+                  id="catalog-destination"
+                  value={catalogScope}
+                  onChange={(event) => setCatalogScope(event.target.value)}
+                  className="field text-xs"
+                >
+                  <option value="__product__">Usar o segmento do produto</option>
+                  {availableCatalogScopes.map((scope) => <option key={scope} value={scope}>{scope}</option>)}
+                  <option value="__new__">Outro segmento…</option>
+                </select>
+                {catalogScope === "__new__" && (
+                  <input
+                    aria-label="Nome do novo segmento"
+                    type="text"
+                    value={customCatalogScope}
+                    onChange={(event) => setCustomCatalogScope(event.target.value)}
+                    placeholder="Nome do novo segmento"
+                    className="field text-xs"
+                  />
+                )}
+                <p className="text-[11px] text-steel">
+                  Cada inclusão cria uma nova linha, inclusive para produtos já presentes em outros segmentos.
+                </p>
+              </div>
+            )}
             <div className="border-b border-line/60 px-5 py-2.5">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-steel" />
@@ -2939,10 +3068,12 @@ export default function ProposalDetailPage({
                   type="text"
                   value={catalogQuery}
                   onChange={(e) => setCatalogQuery(e.target.value)}
+                  aria-label="Buscar produto no catálogo"
                   placeholder="Buscar por nome, marca, modelo ou código (sem acentos, tolerante a erros)..."
                   className="field pl-8 text-xs"
                 />
               </div>
+              <p aria-live="polite" className="mt-2 min-h-4 text-[11px] text-signal">{catalogStatus}</p>
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto scroll-thin p-4">
               {catalog
@@ -2956,59 +3087,62 @@ export default function ProposalDetailPage({
                   <CatalogPickerRow
                     key={c.id}
                     c={c}
-                    qty={catalogQty[c.id] ?? 1}
+                    qty={catalogQty[c.id] ?? replacementItem?.qty ?? 1}
                     expanded={openCatalogDetail === c.id}
-                    markupPct={proposal.markupPct ?? 30}
-                    bdiPct={proposal.bdiPct ?? 0}
+                    markupPct={replacementItem?.markupPct ?? proposal.markupPct ?? 30}
+                    bdiPct={replacementItem?.bdiPct ?? proposal.bdiPct ?? 0}
+                    actionLabel={replacementItemId ? "Substituir" : "Incluir"}
                     onQty={(v) => setCatalogQty((prev) => ({ ...prev, [c.id]: v }))}
                     onToggleDetail={() =>
                       setOpenCatalogDetail((prev) => (prev === c.id ? null : c.id))
                     }
                     onAdd={() => {
-                      const qtyToAdd = Math.max(1, catalogQty[c.id] ?? 1);
-                      const baseCost = Number(
-                        ((c.supplierPriceCents || c.priceCents) / 100).toFixed(2)
-                      );
-                      const salePrice = calcSalePriceFromCost(
-                        baseCost,
-                        proposal.markupPct ?? 30,
-                        proposal.bdiPct ?? 0
-                      );
-                      const existingIdx = proposal.items.findIndex((it) => it.catalogId === c.id);
-                      if (existingIdx >= 0) {
-                        const next = [...proposal.items];
-                        next[existingIdx] = {
-                          ...next[existingIdx],
-                          qty: next[existingIdx].qty + qtyToAdd,
-                        };
-                        updateField("items", next);
-                        notify(
-                          `${c.description} · quantidade atualizada para ${next[existingIdx].qty} ${c.unit}.`
-                        );
-                      } else {
-                        updateField("items", [
-                          ...proposal.items,
-                          {
-                            id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                            catalogId: c.id,
-                            kind: c.kind === "servico" ? "servico" : "equipamento",
-                            scope: c.segment || c.category || "CFTV IP",
-                            desc: c.description,
-                            spec: c.spec || "",
-                            unit: c.unit || "un",
-                            qty: qtyToAdd,
-                            cost: baseCost,
-                            markupPct: null,
-                            bdiPct: null,
-                            price: salePrice,
-                            imageUrl: c.imageUrl || null,
-                            showImage: true,
-                          },
-                        ]);
-                        notify(
-                          `${qtyToAdd} ${c.unit} de ${c.description} adicionado (custo ${formatReais(baseCost)} → venda ${formatReais(salePrice)}).`
-                        );
+                      const quantity = Math.max(1, catalogQty[c.id] ?? replacementItem?.qty ?? 1);
+                      if (replacementItemId) {
+                        if (!replacementItem) {
+                          setCatalogStatus("O item original não está mais disponível na proposta.");
+                          return;
+                        }
+                        setProposal((prev) => prev ? {
+                          ...prev,
+                          items: replaceProposalItem(prev.items, replacementItemId, c, prev.markupPct ?? 30, prev.bdiPct ?? 0, quantity),
+                        } : prev);
+                        setDirty(true);
+                        closeCatalog();
+                        notify(`Item substituído por ${c.description}, na mesma posição. Salve para manter a alteração.`);
+                        return;
                       }
+
+                      const destination = catalogScope === "__product__"
+                        ? c.segment || c.category || "CFTV IP"
+                        : catalogScope === "__new__" ? customCatalogScope.trim() : catalogScope;
+                      if (!destination) {
+                        setCatalogStatus("Informe o nome do novo segmento antes de incluir o produto.");
+                        return;
+                      }
+                      const baseCost = Number(((c.supplierPriceCents || c.priceCents) / 100).toFixed(2));
+                      const item: ProposalItem = {
+                        id: newProposalItemId(),
+                        catalogId: c.id,
+                        kind: c.kind === "servico" ? "servico" : c.kind === "material" ? "material" : "equipamento",
+                        scope: destination,
+                        desc: c.description,
+                        spec: c.spec || "",
+                        unit: c.unit || "un",
+                        qty: quantity,
+                        cost: baseCost,
+                        markupPct: null,
+                        bdiPct: null,
+                        price: calcSalePriceFromCost(baseCost, proposal.markupPct ?? 30, proposal.bdiPct ?? 0),
+                        imageUrl: c.imageUrl || null,
+                        showImage: true,
+                      };
+                      setProposal((prev) => prev ? {
+                        ...prev,
+                        items: insertProposalItem(prev.items, item, destination),
+                      } : prev);
+                      setDirty(true);
+                      setCatalogStatus(`${quantity} ${item.unit} de ${c.description} incluído em ${destination} como nova linha. Salve a proposta.`);
                     }}
                   />
                 ))}

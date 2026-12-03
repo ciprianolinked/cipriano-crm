@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Image as ImageIcon, Plus, ChevronDown, ChevronUp, Check } from "lucide-react";
+import { Image as ImageIcon, Plus, ChevronDown, ChevronUp, Check, ArrowLeftRight } from "lucide-react";
 import { formatReais } from "@/lib/format";
 
 export interface CatalogPickerData {
@@ -28,6 +28,7 @@ interface CatalogPickerRowProps {
   expanded: boolean;
   markupPct: number;
   bdiPct: number;
+  actionLabel?: "Incluir" | "Substituir";
   onQty: (value: number) => void;
   onToggleDetail: () => void;
   onAdd: () => void;
@@ -39,6 +40,7 @@ export function CatalogPickerRow({
   expanded,
   markupPct,
   bdiPct,
+  actionLabel = "Incluir",
   onQty,
   onToggleDetail,
   onAdd,
@@ -49,7 +51,7 @@ export function CatalogPickerRow({
 
   return (
     <div className="rounded-lg border border-line/60 bg-navy/50 transition hover:border-signal/40">
-      <div className="flex items-center justify-between gap-3 p-2.5">
+      <div className="flex flex-col items-stretch justify-between gap-3 p-2.5 sm:flex-row sm:items-center">
         <div className="flex min-w-0 items-center gap-2.5">
           {c.imageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -98,7 +100,7 @@ export function CatalogPickerRow({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center justify-end gap-2">
           <div className="text-right">
             <div className="label-mono block text-[8px]">Qtd ({c.unit})</div>
             <div className="mt-1 flex items-center gap-1">
@@ -115,6 +117,7 @@ export function CatalogPickerRow({
                 min={1}
                 value={qty}
                 onChange={(e) => onQty(Math.max(1, Number(e.target.value) || 1))}
+                aria-label={`Quantidade para ${c.description}`}
                 className="field w-14 py-1 text-center font-mono text-xs"
               />
               <button
@@ -131,9 +134,18 @@ export function CatalogPickerRow({
             </div>
           </div>
 
-          <button type="button" onClick={onAdd} className="btn btn-primary px-3 py-2 text-xs">
-            <Plus className="h-3.5 w-3.5" />
-            Incluir
+          <button
+            type="button"
+            onClick={onAdd}
+            aria-label={`${actionLabel} ${c.description}`}
+            className="btn btn-primary px-3 py-2 text-xs"
+          >
+            {actionLabel === "Substituir" ? (
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+            ) : (
+              <Plus className="h-3.5 w-3.5" />
+            )}
+            {actionLabel}
           </button>
         </div>
       </div>
@@ -191,7 +203,7 @@ export function CatalogPickerRow({
               className="btn w-full py-1.5 text-xs text-signal"
             >
               <Check className="h-3.5 w-3.5" />
-              Adicionar {qty} {c.unit} · {formatReais(total)}
+              {actionLabel === "Substituir" ? "Substituir por" : "Adicionar"} {qty} {c.unit} · {formatReais(total)}
             </button>
           </div>
         </div>

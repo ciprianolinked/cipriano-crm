@@ -14,12 +14,13 @@ import {
   X,
   RefreshCw,
   Search,
-  Check,
   Package,
 } from "lucide-react";
-import { formatBRL, formatReais, calcSalePriceFromCost } from "@/lib/format";
+import { CatalogPickerRow } from "@/components/CatalogPickerRow";
+import { formatReais, calcSalePriceFromCost } from "@/lib/format";
 import { analysisToProposalItems, type CompetitorAnalysisResult } from "@/lib/competitor-analyzer";
 import { matchesQuery } from "@/lib/search";
+import { buildScopeGroups, insertProposalItem, PROPOSAL_SEGMENTS } from "@/lib/proposal-items";
 import type { ProposalItem } from "@/db/schema";
 
 interface ClientOption {
@@ -45,6 +46,8 @@ interface CatalogOption {
   unit: string;
   supplierPriceCents: number;
   priceCents: number;
+  warranty: string | null;
+  leadTime: string | null;
   imageUrl: string | null;
 }
 
@@ -99,6 +102,11 @@ export default function NovaPropostaPage() {
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState("");
   const [catalogCatFilter, setCatalogCatFilter] = useState("all");
+  const [catalogScope, setCatalogScope] = useState("__product__");
+  const [customCatalogScope, setCustomCatalogScope] = useState("");
+  const [catalogQty, setCatalogQty] = useState<Record<string, number>>({});
+  const [openCatalogDetail, setOpenCatalogDetail] = useState<string | null>(null);
+  const [catalogStatus, setCatalogStatus] = useState("");
 
   // Condições de pagamento
   const [entryPct, setEntryPct] = useState(40);
@@ -226,36 +234,35 @@ export default function NovaPropostaPage() {
     }
   }
 
-  function addCatalogItem(cat: CatalogOption) {
+  function addCatalogItem(cat: CatalogOption, quantity: number) {
+    const destination = catalogScope === "__product__"
+      ? cat.segment || cat.category || "CFTV IP"
+      : catalogScope === "__new__" ? customCatalogScope.trim() : catalogScope;
+    if (!destination) {
+      setCatalogStatus("Informe o nome do novo segmento antes de incluir o produto.");
+      return;
+    }
     const baseCost = Number(((cat.supplierPriceCents || cat.priceCents) / 100).toFixed(2));
-    const salePrice = calcSalePriceFromCost(baseCost, markupPct, bdiPct);
-    setItems((prev) => {
-      const existingIdx = prev.findIndex((i) => i.catalogId === cat.id);
-      if (existingIdx >= 0) {
-        const next = [...prev];
-        next[existingIdx] = { ...next[existingIdx], qty: next[existingIdx].qty + 1 };
-        return next;
-      }
-      return [
-        ...prev,
-        {
-          id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          catalogId: cat.id,
-          kind: cat.kind === "servico" ? "servico" : "equipamento",
-          scope: cat.segment || cat.category || "CFTV IP",
-          desc: cat.description,
-          spec: cat.spec || "",
-          unit: cat.unit || "un",
-          qty: 1,
-          cost: baseCost,
-          markupPct: null,
-          bdiPct: null,
-          price: salePrice,
-          imageUrl: cat.imageUrl || null,
-          showImage: true,
-        },
-      ];
-    });
+    const item: ProposalItem = {
+      id: typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `item-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+      catalogId: cat.id,
+      kind: cat.kind === "servico" ? "servico" : cat.kind === "material" ? "material" : "equipamento",
+      scope: destination,
+      desc: cat.description,
+      spec: cat.spec || "",
+      unit: cat.unit || "un",
+      qty: Math.max(1, quantity),
+      cost: baseCost,
+      markupPct: null,
+      bdiPct: null,
+      price: calcSalePriceFromCost(baseCost, markupPct, bdiPct),
+      imageUrl: cat.imageUrl || null,
+      showImage: true,
+    };
+    setItems((prev) => insertProposalItem(prev, item, destination));
+    setCatalogStatus(`${item.qty} ${item.unit} de ${item.desc} incluído em ${destination} como nova linha.`);
   }
 
   function applyGlobalPricingToItems(nextMarkup: number, nextBdi: number) {
@@ -1471,81 +1478,51 @@ export default function NovaPropostaPage() {
               </select>
             </div>
 
+            <div className="space-y-2 border-b border-line/60 px-5 py-3">
+              <label htmlFor="new-proposal-catalog-scope" className="label-mono text-signal">Segmento de destino</label>
+              <select
+                id="new-proposal-catalog-scope"
+                value={catalogScope}
+                onChange={(event) => setCatalogScope(event.target.value)}
+                className="field text-xs"
+              >
+                <option value="__product__">Usar o segmento do produto</option>
+                {Array.from(new Set([...buildScopeGroups(items).map((group) => group.scope), ...PROPOSAL_SEGMENTS])).map((scope) => (
+                  <option key={scope} value={scope}>{scope}</option>
+                ))}
+                <option value="__new__">Outro segmento…</option>
+              </select>
+              {catalogScope === "__new__" && (
+                <input
+                  type="text"
+                  aria-label="Nome do novo segmento"
+                  value={customCatalogScope}
+                  onChange={(event) => setCustomCatalogScope(event.target.value)}
+                  placeholder="Nome do novo segmento"
+                  className="field text-xs"
+                />
+              )}
+              <p className="text-[11px] text-steel">O mesmo produto pode ser incluído em linhas e segmentos diferentes.</p>
+              <p aria-live="polite" className="min-h-4 text-[11px] text-signal">{catalogStatus}</p>
+            </div>
+
             <div className="flex-1 space-y-2 overflow-y-auto scroll-thin p-5">
-              {filteredCatalog.map((c) => {
-                const inList = items.find((i) => i.catalogId === c.id);
-                return (
-                  <div
-                    key={c.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-line/60 bg-navy/50 p-3 hover:border-signal/50"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      {c.imageUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={c.imageUrl}
-                          alt=""
-                          className="h-11 w-11 shrink-0 rounded border border-line/70 bg-white object-contain p-0.5"
-                        />
-                      ) : (
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded border border-line/60 bg-abyss2/70 text-steel/60">
-                          <Package className="h-4 w-4" />
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-[10.5px] font-bold text-signal">
-                          {c.code}
-                        </span>
-                        <span className="chip">{c.category}</span>
-                        {c.brand && <span className="text-[11px] text-steel">{c.brand}</span>}
-                      </div>
-                      <div className="mt-0.5 truncate text-xs font-semibold text-white">
-                        {c.description}
-                      </div>
-                      {c.spec && (
-                        <div className="truncate text-[11px] text-steel">{c.spec}</div>
-                      )}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-3">
-                      <div className="text-right">
-                        <div className="font-mono text-[10px] text-steel">
-                          custo {formatBRL(c.supplierPriceCents || c.priceCents)}
-                        </div>
-                        <div className="font-mono text-xs font-bold text-signal">
-                          venda{" "}
-                          {formatReais(
-                            calcSalePriceFromCost(
-                              (c.supplierPriceCents || c.priceCents) / 100,
-                              markupPct,
-                              bdiPct
-                            )
-                          )}
-                          /{c.unit}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => addCatalogItem(c)}
-                        className="btn btn-primary px-3 py-1.5 text-xs"
-                      >
-                        {inList ? (
-                          <>
-                            <Check className="h-3.5 w-3.5" />
-                            +1 ({inList.qty})
-                          </>
-                        ) : (
-                          <>
-                            <Plus className="h-3.5 w-3.5" />
-                            Incluir
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+              {filteredCatalog.map((c) => (
+                <CatalogPickerRow
+                  key={c.id}
+                  c={c}
+                  qty={catalogQty[c.id] ?? 1}
+                  expanded={openCatalogDetail === c.id}
+                  markupPct={markupPct}
+                  bdiPct={bdiPct}
+                  onQty={(value) => setCatalogQty((previous) => ({ ...previous, [c.id]: value }))}
+                  onToggleDetail={() => setOpenCatalogDetail((previous) => previous === c.id ? null : c.id)}
+                  onAdd={() => addCatalogItem(c, catalogQty[c.id] ?? 1)}
+                />
+              ))}
+              {filteredCatalog.length === 0 && (
+                <p className="py-6 text-center text-xs text-steel">Nenhum produto encontrado para essa busca.</p>
+              )}
             </div>
 
             <div className="flex items-center justify-between border-t border-line/60 px-5 py-3">
